@@ -27,7 +27,9 @@ class AmazonCreatorsAPI:
     def __init__(self) -> None:
         self.client_id = os.getenv("AMAZON_CREATOR_CLIENT_ID", "").strip()
         self.client_secret = os.getenv("AMAZON_CREATOR_CLIENT_SECRET", "").strip()
-        self.credential_version = os.getenv("AMAZON_CREDENTIAL_VERSION", "").strip()
+        raw_credential_version = os.getenv("AMAZON_CREDENTIAL_VERSION", "").strip()
+        # Amazon may display this as "v3.2"; normalize it to the token-endpoint key.
+        self.credential_version = raw_credential_version.lower().removeprefix("v")
         self.partner_tag = os.getenv("AMAZON_PARTNER_TAG", "").strip()
         self.marketplace = os.getenv("AMAZON_MARKETPLACE", "www.amazon.in").strip()
 
