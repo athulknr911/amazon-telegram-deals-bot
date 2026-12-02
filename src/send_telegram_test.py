@@ -1,6 +1,7 @@
 """Send a one-time Telegram connectivity test message."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -17,7 +18,7 @@ def main() -> int:
     try:
         bot = TelegramBot()
         me = bot.get_me()
-        chat_id = __import__("os").getenv("TELEGRAM_CHAT_ID", "").strip()
+        chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
         if not chat_id:
             print("Missing TELEGRAM_CHAT_ID. Set it in your local .env or GitHub Actions secrets.")
             return 1
