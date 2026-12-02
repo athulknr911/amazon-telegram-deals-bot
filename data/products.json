@@ -1,0 +1,22 @@
+[
+  {
+    "asin": "SAMPLE001",
+    "name": "Wireless Bluetooth Headphones (SAMPLE DATA)",
+    "category": "Electronics",
+    "price": 1199,
+    "original_price": 1999,
+    "rating": 4.2,
+    "reviews": 1250,
+    "affiliate_url": "https://www.amazon.in/"
+  },
+  {
+    "asin": "SAMPLE002",
+    "name": "Fitness Watch (SAMPLE DATA)",
+    "category": "Electronics",
+    "price": 1499,
+    "original_price": 2499,
+    "rating": 4.4,
+    "reviews": 850,
+    "affiliate_url": "https://www.amazon.in/"
+  }
+]
