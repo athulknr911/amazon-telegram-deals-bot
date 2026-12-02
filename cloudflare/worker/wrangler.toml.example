@@ -1,0 +1,14 @@
+name = "amazon-deals-review"
+main = "src/index.js"
+compatibility_date = "2026-12-02"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "amazon-deals-review"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+TELEGRAM_CHANNEL_ID = "@promptalchemyai"
+# Keep false until Amazon Associates confirms that this Telegram channel is an approved promotional property.
+ENABLE_CHANNEL_PUBLISHING = "false"
