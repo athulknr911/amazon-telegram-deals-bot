@@ -74,7 +74,7 @@ def classify(title: str) -> str | None:
     return None
 
 
-def fetch_trends(timeout: int = 25) -> tuple[list[Trend], int]:
+def fetch_trends(timeout: int = 25) -> tuple[list[Trend], list[Trend], int]:
     try:
         response = requests.get(
             RSS_URL,
@@ -91,8 +91,10 @@ def fetch_trends(timeout: int = 25) -> tuple[list[Trend], int]:
         raise RuntimeError("The Google Trends feed returned invalid XML.") from None
 
     feed_items = [node for node in root.iter() if local_name(node.tag) == "item"]
-    results: list[Trend] = []
+    product_trends: list[Trend] = []
+    unclassified_trends: list[Trend] = []
     seen: set[str] = set()
+
     for item in feed_items:
         title = descendant_text(item, "title")
         if not title:
@@ -103,68 +105,89 @@ def fetch_trends(timeout: int = 25) -> tuple[list[Trend], int]:
         seen.add(key)
 
         category = classify(title)
-        if not category:
-            continue
-
-        traffic = descendant_text(item, "approx_traffic") or "Not provided"
-        published = descendant_text(item, "pubDate") or "Not provided"
-        results.append(
-            Trend(
-                title=title,
-                traffic=traffic,
-                published=published,
-                category=category,
-                search_url=f"https://www.google.com/search?q={quote_plus(title)}",
-            )
+        trend = Trend(
+            title=title,
+            traffic=descendant_text(item, "approx_traffic") or "Not provided",
+            published=descendant_text(item, "pubDate") or "Not provided",
+            category=category or "Unclassified — check manually",
+            search_url=f"https://www.google.com/search?q={quote_plus(title)}",
         )
-    return results, len(feed_items)
+        if category:
+            product_trends.append(trend)
+        else:
+            unclassified_trends.append(trend)
+
+    return product_trends, unclassified_trends, len(feed_items)
 
 
-def build_message(trends: list[Trend], total_feed_items: int) -> str:
+def build_message(
+    trends: list[Trend],
+    fallback_topics: list[Trend],
+    total_feed_items: int,
+) -> str:
     lines = [
         "📈 INDIA PRODUCT-TREND DIGEST",
         "",
-        "Trend research only — not an Amazon product listing or proof of sales.",
-        "Choose a relevant item manually, verify it on Amazon.in, then create its link with SiteStripe.",
+        "Google Trends is a search-interest signal, not proof of product demand or sales.",
+        "No Amazon product listings or prices are fetched by this workflow.",
+        f"Feed entries checked: {total_feed_items}",
         "",
     ]
 
-    if not trends:
+    if trends:
+        lines.append(f"PRODUCT-RELATED MATCHES: {len(trends)}")
+        for number, trend in enumerate(trends, start=1):
+            lines.extend([
+                "",
+                f"{number}. {trend.title}",
+                f"   Suggested category: {trend.category}",
+                f"   Approx. search traffic: {trend.traffic}",
+                f"   Trend started/updated: {trend.published}",
+                f"   Research: {trend.search_url}",
+            ])
+    elif fallback_topics:
         lines.extend([
-            "No clearly product-related trends matched today's category filters.",
-            f"Feed items checked: {total_feed_items}",
+            "No trend title matched the current product-category keywords.",
             "",
-            "No Amazon products were scraped and no affiliate links were created.",
+            "OTHER LIVE TRENDS — MANUAL CHECK REQUIRED",
+            "These are general trending topics, NOT confirmed product trends. Check whether any points to a genuine product opportunity:",
         ])
-        return "\n".join(lines)
+        for number, trend in enumerate(fallback_topics[:5], start=1):
+            lines.extend([
+                "",
+                f"{number}. {trend.title}",
+                f"   Search traffic: {trend.traffic}",
+                f"   Trend started/updated: {trend.published}",
+                f"   Research: {trend.search_url}",
+            ])
+    else:
+        lines.append("The feed returned no usable trend entries in this run.")
 
-    lines.append(f"Product-related trends found: {len(trends)}")
-    for number, trend in enumerate(trends, start=1):
+    if trends:
         lines.extend([
             "",
-            f"{number}. {trend.title}",
-            f"   Suggested category: {trend.category}",
-            f"   Approx. search traffic: {trend.traffic}",
-            f"   Trend started/updated: {trend.published}",
-            f"   Research: {trend.search_url}",
+            "NEXT ACTION",
+            "1) Open a trend's research link and verify a relevant product on Amazon.in.",
+            "2) Generate its affiliate link yourself using SiteStripe and your approved Tracking ID.",
+            "3) Run: python src/submit_manual_product.py",
+            "4) Review the private Telegram draft and choose Approve or Reject.",
+        ])
+    else:
+        lines.extend([
+            "",
+            "NEXT ACTION",
+            "Manually inspect any useful research topics. Do not treat them as products until verified.",
         ])
 
     lines.extend([
         "",
-        "NEXT ACTION",
-        "1) Open the research link and select a genuinely relevant product on Amazon.in.",
-        "2) Check the product details yourself and generate a SiteStripe link using your approved Tracking ID.",
-        "3) Run: python src/submit_manual_product.py",
-        "4) Review the private Telegram preview and choose Approve or Reject.",
-        "",
-        "No public post is made by this digest. Public Telegram promotion remains disabled pending Amazon confirmation that the channel is an eligible promotional property.",
+        "No affiliate links were created and nothing was published to a public channel.",
+        "Telegram public publishing remains disabled pending Amazon confirmation that the channel is an eligible promotional property.",
     ])
     message = "\n".join(lines)
     if len(message) > 4000:
         message = message[:3900] + "\n\nDigest shortened to fit Telegram."
     return message
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description="Send India product-trend ideas to your private Telegram review chat.")
     parser.add_argument("--limit", type=int, default=5, help="Maximum product trends to include (1–10).")
@@ -174,24 +197,24 @@ def main() -> int:
         return 2
 
     try:
-        trends, total_feed_items = fetch_trends()
-        # There are at most 10 items in the feed. The conservative classifier
-        # avoids forwarding general news, sports, and entertainment trends.
+        trends, unclassified, total_feed_items = fetch_trends()
         selected = trends[:args.limit]
+        # Show general topics separately only when no clear product category matched.
+        fallback_topics = unclassified[:5] if not selected else []
         admin_chat_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
         if not admin_chat_id:
             raise RuntimeError("Missing TELEGRAM_ADMIN_CHAT_ID environment variable.")
         bot = TelegramBot()
         bot.send_message(
             admin_chat_id,
-            build_message(selected, total_feed_items=total_feed_items),
+            build_message(selected, fallback_topics, total_feed_items=total_feed_items),
             disable_link_preview=True,
         )
     except (RuntimeError, TelegramAPIError, ValueError) as exc:
         print(f"Trend digest failed: {exc}", file=sys.stderr)
         return 1
 
-    print(f"Sent a private trend digest with {len(selected)} product-related trend(s).")
+    print(f"Sent {len(selected)} product-related trend(s) and {len(fallback_topics)} unclassified fallback topic(s).")
     print("No Amazon data was scraped; no affiliate product was published.")
     return 0
 
