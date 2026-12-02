@@ -1,0 +1,54 @@
+name: Amazon Creators API search
+
+on:
+  workflow_dispatch:
+    inputs:
+      keywords:
+        description: "Amazon.in product search keywords"
+        required: true
+        default: "wireless headphones"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  search-amazon:
+    runs-on: ubuntu-latest
+    env:
+      AMAZON_CREATOR_CLIENT_ID: ${{ secrets.AMAZON_CREATOR_CLIENT_ID }}
+      AMAZON_CREATOR_CLIENT_SECRET: ${{ secrets.AMAZON_CREATOR_CLIENT_SECRET }}
+      AMAZON_CREDENTIAL_VERSION: ${{ secrets.AMAZON_CREDENTIAL_VERSION }}
+      AMAZON_PARTNER_TAG: ${{ secrets.AMAZON_PARTNER_TAG }}
+      AMAZON_MARKETPLACE: www.amazon.in
+      AMAZON_SEARCH_KEYWORDS: ${{ inputs.keywords }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Validate Amazon configuration
+        shell: bash
+        run: |
+          test -n "$AMAZON_CREATOR_CLIENT_ID" || (echo "Missing AMAZON_CREATOR_CLIENT_ID secret" && exit 1)
+          test -n "$AMAZON_CREATOR_CLIENT_SECRET" || (echo "Missing AMAZON_CREATOR_CLIENT_SECRET secret" && exit 1)
+          test -n "$AMAZON_CREDENTIAL_VERSION" || (echo "Missing AMAZON_CREDENTIAL_VERSION secret" && exit 1)
+          test -n "$AMAZON_PARTNER_TAG" || (echo "Missing AMAZON_PARTNER_TAG secret" && exit 1)
+
+      - name: Search Amazon.in
+        run: python src/search_amazon.py --keywords "$AMAZON_SEARCH_KEYWORDS" --count 10
+
+      - name: Upload search summary for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: amazon-live-search-results
+          path: data/live_products.json
+          if-no-files-found: error
+          retention-days: 1
