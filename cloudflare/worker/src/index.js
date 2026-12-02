@@ -107,7 +107,7 @@ async function handleCallback(update, env) {
   const allowedChat = String(env.TELEGRAM_ADMIN_CHAT_ID || "");
 
   if (!allowedUser || !allowedChat || senderId !== allowedUser || chatId !== allowedChat) {
-    await answerCallback(env, callback.id, `USER_ID=${senderId} CHAT_ID=${chatId}`, true);
+    await answerCallback(env, callback.id, "You are not authorized to review products.", true);
     return;
   }
 
