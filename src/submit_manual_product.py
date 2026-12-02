@@ -117,7 +117,7 @@ def main() -> int:
 
         print("Manual Amazon.in product submission")
         print("Enter information you have checked yourself. Do not copy ratings, reviews, prices, or images.")
-        name = input("\nProduct title: ").strip()
+        name = args.name.strip() if args.name else input("\nProduct title: ").strip()
         if not name or len(name) > 300:
             raise SubmissionError("Product title is required and must be 300 characters or fewer.")
 
