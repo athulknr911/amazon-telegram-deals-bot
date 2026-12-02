@@ -105,7 +105,6 @@ class AmazonCreatorsAPI:
                 "images.primary.medium",
                 "itemInfo.title",
                 "offersV2.listings.price",
-                "offersV2.listings.savings",
                 "offersV2.listings.availability",
             ],
         }
