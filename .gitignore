@@ -8,3 +8,6 @@ venv/
 # Local outputs
 *.log
 data/live_products.json
+
+# Cloudflare local deployment config
+cloudflare/worker/wrangler.toml
