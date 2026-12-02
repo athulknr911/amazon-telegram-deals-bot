@@ -1,14 +1,18 @@
-"""Send fictional sample-product previews to the private Telegram review chat.
+"""Register fictional products for review and send private Telegram previews.
 
-This is a preview-only workflow: it does not publish to the public channel.
+This workflow includes inline Approve / Reject buttons. The Cloudflare Worker
+handles button callbacks. Fictional sample records are permanently blocked
+from publishing to the public channel.
 """
 from __future__ import annotations
 
 import json
 import os
 import sys
+import uuid
 from pathlib import Path
 
+import requests
 from dotenv import load_dotenv
 
 from scorer import score_product
@@ -31,16 +35,48 @@ def format_preview(product: dict) -> str:
         f"🔎 Filter: {'PASS' if product['qualified'] else 'DOES NOT PASS'}\n\n"
         f"Sample ID: {product.get('asin', 'UNKNOWN')}\n"
         "⚠️ Fictional test data — NOT a real Amazon offer.\n"
-        "Private preview only. Nothing has been published to @promptalchemyai.\n"
-        "Approval controls will be added in a later phase."
+        "Private preview only. Approval buttons test the review flow; "
+        "sample products can never be published to @promptalchemyai."
     )
+
+
+def register_pending(worker_url: str, api_secret: str, product: dict, product_id: str) -> None:
+    try:
+        response = requests.post(
+            worker_url.rstrip("/") + "/api/pending",
+            headers={"Authorization": f"Bearer {api_secret}"},
+            json={"id": product_id, "product": product},
+            timeout=25,
+        )
+        data = response.json()
+    except (requests.RequestException, ValueError):
+        raise RuntimeError("Could not register the review item with the approval service.") from None
+
+    if not response.ok or data.get("ok") is not True:
+        raise RuntimeError(
+            f"Approval service rejected the review item (HTTP {response.status_code}). "
+            "Check REVIEW_WORKER_URL and PENDING_API_SECRET."
+        )
 
 
 def main() -> int:
     load_dotenv(ROOT / ".env")
     admin_chat_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
-    if not admin_chat_id:
-        print("Missing TELEGRAM_ADMIN_CHAT_ID GitHub Actions secret.")
+    worker_url = os.getenv("REVIEW_WORKER_URL", "").strip()
+    api_secret = os.getenv("PENDING_API_SECRET", "").strip()
+
+    missing = [
+        name for name, value in (
+            ("TELEGRAM_ADMIN_CHAT_ID", admin_chat_id),
+            ("REVIEW_WORKER_URL", worker_url),
+            ("PENDING_API_SECRET", api_secret),
+        ) if not value
+    ]
+    if missing:
+        print("Missing configuration: " + ", ".join(missing))
+        return 1
+    if not worker_url.startswith("https://"):
+        print("REVIEW_WORKER_URL must start with https://")
         return 1
     if not PRODUCTS_FILE.exists():
         print("Missing data/products.json sample data file.")
@@ -50,19 +86,35 @@ def main() -> int:
         products = json.loads(PRODUCTS_FILE.read_text(encoding="utf-8"))
         bot = TelegramBot()
         sent = 0
+
         for raw_product in products:
             scored = score_product(raw_product)
-            bot.send_message(admin_chat_id, format_preview(scored))
+            scored["is_test"] = True
+            product_id = uuid.uuid4().hex
+
+            register_pending(worker_url, api_secret, scored, product_id)
+            keyboard = {
+                "inline_keyboard": [[
+                    {"text": "✅ Approve", "callback_data": f"approve:{product_id}"},
+                    {"text": "❌ Reject", "callback_data": f"reject:{product_id}"},
+                ]]
+            }
+            bot.send_message(
+                admin_chat_id,
+                format_preview(scored),
+                reply_markup=keyboard,
+            )
             sent += 1
+
     except (OSError, json.JSONDecodeError) as exc:
         print(f"Could not read sample products: {exc}")
         return 1
-    except (TelegramAPIError, ValueError, KeyError) as exc:
+    except (TelegramAPIError, ValueError, KeyError, RuntimeError) as exc:
         print(f"Preview delivery failed: {exc}")
         return 1
 
-    print(f"Sent {sent} sample preview(s) to the private review chat.")
-    print("No messages were sent to the public channel.")
+    print(f"Sent {sent} sample preview(s) with approval buttons to the private review chat.")
+    print("Sample products are marked test-only and cannot be published.")
     return 0
 
 
