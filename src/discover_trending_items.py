@@ -8,15 +8,21 @@ matching the local category map are sent for manual research.
 from __future__ import annotations
 
 import argparse
+import os
 import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from pathlib import Path
 from urllib.parse import quote_plus
 
 import requests
+from dotenv import load_dotenv
 
 from telegram_bot import TelegramAPIError, TelegramBot
+
+ROOT = Path(__file__).resolve().parents[1]
+load_dotenv(ROOT / ".env")
 
 
 RSS_URL = "https://trends.google.com/trending/rss?geo=IN"
@@ -68,7 +74,7 @@ def classify(title: str) -> str | None:
     return None
 
 
-def fetch_trends(timeout: int = 25) -> list[Trend]:
+def fetch_trends(timeout: int = 25) -> tuple[list[Trend], int]:
     try:
         response = requests.get(
             RSS_URL,
@@ -84,11 +90,10 @@ def fetch_trends(timeout: int = 25) -> list[Trend]:
     except ET.ParseError:
         raise RuntimeError("The Google Trends feed returned invalid XML.") from None
 
+    feed_items = [node for node in root.iter() if local_name(node.tag) == "item"]
     results: list[Trend] = []
     seen: set[str] = set()
-    for item in root.iter():
-        if local_name(item.tag) != "item":
-            continue
+    for item in feed_items:
         title = descendant_text(item, "title")
         if not title:
             continue
@@ -112,7 +117,7 @@ def fetch_trends(timeout: int = 25) -> list[Trend]:
                 search_url=f"https://www.google.com/search?q={quote_plus(title)}",
             )
         )
-    return results
+    return results, len(feed_items)
 
 
 def build_message(trends: list[Trend], total_feed_items: int) -> str:
@@ -169,18 +174,17 @@ def main() -> int:
         return 2
 
     try:
-        trends = fetch_trends()
+        trends, total_feed_items = fetch_trends()
         # There are at most 10 items in the feed. The conservative classifier
         # avoids forwarding general news, sports, and entertainment trends.
         selected = trends[:args.limit]
-        import os
         admin_chat_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
         if not admin_chat_id:
             raise RuntimeError("Missing TELEGRAM_ADMIN_CHAT_ID environment variable.")
         bot = TelegramBot()
         bot.send_message(
             admin_chat_id,
-            build_message(selected, total_feed_items=len(trends)),
+            build_message(selected, total_feed_items=total_feed_items),
             disable_link_preview=True,
         )
     except (RuntimeError, TelegramAPIError, ValueError) as exc:
