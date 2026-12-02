@@ -1,0 +1,25 @@
+name: Product discovery demo
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 09:00 and 18:00 India Standard Time (UTC+05:30)
+    - cron: "30 3,12 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  score-sample-products:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run sample product scoring
+        run: python src/main.py
