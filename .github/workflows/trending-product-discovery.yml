@@ -2,7 +2,20 @@ name: India product trend digest
 
 on:
   workflow_dispatch:
+    inputs:
+      category:
+        description: "Choose which product categories to discover"
+        required: true
+        type: choice
+        default: "All categories — I love good deals!"
+        options:
+          - "Electronics & Gadgets"
+          - "Fashion & Clothing"
+          - "Shoes & Accessories"
+          - "Home & Kitchen Products"
+          - "All categories — I love good deals!"
   schedule:
+    # 09:00, 13:00, 17:00 and 21:00 India Standard Time (UTC+05:30).
     - cron: "30 3 * * *"
     - cron: "30 7 * * *"
     - cron: "30 11 * * *"
@@ -16,13 +29,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  send-private-trend-digest:
+  discover-products:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-
+    timeout-minutes: 10
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+      REVIEW_WORKER_URL: ${{ secrets.REVIEW_WORKER_URL }}
+      PENDING_API_SECRET: ${{ secrets.PENDING_API_SECRET }}
+      PRODUCT_CATEGORY: ${{ github.event.inputs.category || 'All categories — I love good deals!' }}
 
     steps:
       - name: Check out repository
@@ -36,11 +51,13 @@ jobs:
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
 
-      - name: Validate private Telegram configuration
+      - name: Validate private review configuration
         shell: bash
         run: |
           test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
           test -n "$TELEGRAM_ADMIN_CHAT_ID" || (echo "Missing TELEGRAM_ADMIN_CHAT_ID secret" && exit 1)
+          test -n "$REVIEW_WORKER_URL" || (echo "Missing REVIEW_WORKER_URL secret" && exit 1)
+          test -n "$PENDING_API_SECRET" || (echo "Missing PENDING_API_SECRET secret" && exit 1)
 
-      - name: Discover product-related India trends and send private digest
-        run: python src/discover_trending_items.py --limit 5
+      - name: Find product-related India trends and send approval cards
+        run: python src/discover_trending_items.py --category "$PRODUCT_CATEGORY" --limit 10
