@@ -49,13 +49,17 @@ The lookup tool checks whether a webhook is configured. Telegram does not allow 
 
 ### Private sample review preview workflow
 
-This workflow sends fictional sample products to your private Telegram chat for review. It does not post to the public channel.
+The sample preview workflow sends fictional sample products to your private Telegram chat with inline **Approve** and **Reject** buttons. The buttons are handled by the Cloudflare Worker in `cloudflare/worker`; this Worker must be deployed and the Telegram webhook registered first.
+
+Follow `cloudflare/worker/README.md` to create the D1 database, deploy the Worker, configure secrets, and register the webhook.
 
 Add these repository Actions secrets:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_ADMIN_CHAT_ID` (your private numeric Telegram chat ID)
+- `REVIEW_WORKER_URL` (deployed Worker base URL, no trailing slash)
+- `PENDING_API_SECRET` (same value configured as a Worker secret)
 
-Run Actions → **Sample product review previews** → Run workflow. The existing `TELEGRAM_CHAT_ID` can remain set to your public channel username `@promptalchemyai` for the channel connectivity test.
+Run Actions → **Sample product review previews** → Run workflow. The existing `TELEGRAM_CHAT_ID` can remain set to your public channel username `@promptalchemyai`. Sample records are marked test-only and can never be published.
 
 
 In GitHub → Settings → Secrets and variables → Actions, add:
