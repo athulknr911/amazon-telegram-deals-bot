@@ -1,0 +1,42 @@
+name: India product trend digest
+
+on:
+  workflow_dispatch:
+  schedule:
+    # 09:00 India Standard Time (UTC+05:30), once per day.
+    - cron: "30 3 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: india-product-trend-digest
+  cancel-in-progress: false
+
+jobs:
+  send-private-trend-digest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Validate private Telegram configuration
+        shell: bash
+        run: |
+          test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
+          test -n "$TELEGRAM_ADMIN_CHAT_ID" || (echo "Missing TELEGRAM_ADMIN_CHAT_ID secret" && exit 1)
+
+      - name: Discover product-related India trends and send private digest
+        run: python src/discover_trending_items.py --limit 5
