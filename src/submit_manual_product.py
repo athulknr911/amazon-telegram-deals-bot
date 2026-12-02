@@ -5,6 +5,7 @@ public Telegram channel. Copy the long affiliate URL from Amazon SiteStripe.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import uuid
@@ -99,6 +100,12 @@ def format_preview(name: str, note: str, affiliate_url: str) -> str:
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser(description="Submit an Amazon.in SiteStripe product for private Telegram review.")
+    parser.add_argument("--name", help="Product title")
+    parser.add_argument("--url", help="Long Amazon.in affiliate URL copied from SiteStripe")
+    parser.add_argument("--note", default=None, help="Your short original product note")
+    args = parser.parse_args()
+
     try:
         admin_chat_id = required_env("TELEGRAM_ADMIN_CHAT_ID")
         worker_url = required_env("REVIEW_WORKER_URL")
@@ -115,11 +122,12 @@ def main() -> int:
             raise SubmissionError("Product title is required and must be 300 characters or fewer.")
 
         affiliate_url = validate_affiliate_url(
-            input("Long Amazon.in SiteStripe affiliate URL: "),
+            args.url if args.url is not None else input("Long Amazon.in SiteStripe affiliate URL: "),
             partner_tag,
         )
 
-        note = input("Your short original note (optional, max 500 characters): ").strip()
+        note_value = args.note if args.note is not None else input("Your short original note (optional, max 500 characters): ")
+        note = note_value.strip()
         if len(note) > 500:
             raise SubmissionError("Your note must be 500 characters or fewer.")
 
