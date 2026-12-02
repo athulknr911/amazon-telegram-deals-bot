@@ -126,9 +126,28 @@ class AmazonCreatorsAPI:
                 raise CreatorsAPIError("Could not retry the Amazon API request.") from None
 
         if not response.ok:
+            # Amazon returns a structured error body with a reason code.
+            # Log only these diagnostic fields; never print credentials or tokens.
+            try:
+                error_data = response.json()
+            except ValueError:
+                error_data = {}
+
+            error_type = str(error_data.get("type", "")).strip()
+            error_reason = str(error_data.get("reason", "")).strip()
+            error_message = str(error_data.get("message", "")).strip()
+            details = "; ".join(
+                part for part in (
+                    f"type={error_type}" if error_type else "",
+                    f"reason={error_reason}" if error_reason else "",
+                    f"message={error_message[:350]}" if error_message else "",
+                ) if part
+            )
+            suffix = f" Details: {details}" if details else (
+                " Amazon did not return a readable structured error body."
+            )
             raise CreatorsAPIError(
-                f"Amazon SearchItems failed (HTTP {response.status_code}). "
-                "Check API eligibility, partner tag, marketplace, and request limits."
+                f"Amazon SearchItems failed (HTTP {response.status_code}).{suffix}"
             )
         try:
             data = response.json()
