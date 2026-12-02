@@ -47,6 +47,17 @@ The lookup tool checks whether a webhook is configured. Telegram does not allow 
 
 ## GitHub Actions Telegram setup
 
+### Private sample review preview workflow
+
+This workflow sends fictional sample products to your private Telegram chat for review. It does not post to the public channel.
+
+Add these repository Actions secrets:
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_ADMIN_CHAT_ID` (your private numeric Telegram chat ID)
+
+Run Actions → **Sample product review previews** → Run workflow. The existing `TELEGRAM_CHAT_ID` can remain set to your public channel username `@promptalchemyai` for the channel connectivity test.
+
+
 In GitHub → Settings → Secrets and variables → Actions, add:
 
 - `TELEGRAM_BOT_TOKEN`
