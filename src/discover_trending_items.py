@@ -1,20 +1,22 @@
-"""Discover India product-interest trends and send a private Telegram digest.
+"""Find India product-interest leads and send private Telegram approval cards.
 
-Uses Google Trends' public Trending Now RSS feed (India). This is a trend
-signal only: it does not scrape Amazon, fetch Amazon product listings, or
-claim that a trend equals product sales. Only product-related search trends
-matching the local category map are sent for manual research.
+Source: Google's India Trending Now RSS feed. A lead is a trending search query
+that matches a product-category keyword. It is NOT an Amazon product listing,
+a verified deal, an ASIN, or proof of purchase intent. Amazon is not scraped.
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import os
 import re
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
 
 import requests
 from dotenv import load_dotenv
@@ -24,34 +26,65 @@ from telegram_bot import TelegramAPIError, TelegramBot
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
-
 RSS_URL = "https://trends.google.com/trending/rss?geo=IN"
-USER_AGENT = "Mozilla/5.0 (compatible; ProductTrendDigest/1.0)"
+USER_AGENT = "Mozilla/5.0 (compatible; IndiaProductLeadFinder/2.0)"
 
-# Keep these conservative: a trend is surfaced only when its title clearly
-# points to a purchasable product type. Extend this map as needed.
-CATEGORY_PATTERNS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Smartphones", (r"\bsmartphone\b", r"\bmobile phone\b", r"\biphone\b", r"\bpixel phone\b", r"\bgalaxy s\d+\b")),
-    ("Laptops and tablets", (r"\blaptop\b", r"\bnotebook\b", r"\bmacbook\b", r"\bipad\b", r"\btablet\b")),
-    ("Audio", (r"\bearbuds?\b", r"\bheadphones?\b", r"\bearphones?\b", r"\bbluetooth speaker\b", r"\bsoundbar\b")),
-    ("Wearables", (r"\bsmart ?watch\b", r"\bfitness band\b", r"\bsmart band\b")),
-    ("Gaming", (r"\bplaystation\b", r"\bps5\b", r"\bxbox\b", r"\bnintendo switch\b", r"\bgaming laptop\b", r"\bgraphics card\b", r"\bgpu\b")),
-    ("TV and displays", (r"\bsmart tv\b", r"\boled tv\b", r"\bqled\b", r"\bmonitor\b", r"\bprojector\b")),
-    ("Cameras", (r"\bdslr\b", r"\bmirrorless camera\b", r"\baction camera\b", r"\bgopro\b")),
-    ("Home appliances", (r"\bair fryer\b", r"\brobot vacuum\b", r"\bvacuum cleaner\b", r"\brefrigerator\b", r"\bwashing machine\b", r"\bair conditioner\b", r"\bmicrowave oven\b")),
-    ("Kitchen appliances", (r"\bmixer grinder\b", r"\bblender\b", r"\bcoffee maker\b", r"\bespresso machine\b", r"\belectric kettle\b", r"\btoaster\b")),
-    ("Networking and smart home", (r"\bwi[ -]?fi router\b", r"\bmesh router\b", r"\bsmart bulb\b", r"\bsecurity camera\b", r"\bcctv camera\b")),
-    ("Personal care", (r"\bhair dryer\b", r"\bhair straightener\b", r"\belectric trimmer\b", r"\belectric shaver\b")),
-    ("Books", (r"\bbook(s)?\b", r"\bkindle\b", r"\bnovel\b")),
-)
+CATEGORY_ALL = "All categories — I love good deals!"
+CATEGORY_PATTERNS: dict[str, tuple[str, ...]] = {
+    "Electronics & Gadgets": (
+        r"\bsmart ?phones?\b", r"\bmobile phones?\b", r"\biphone\b", r"\bipad\b",
+        r"\bmacbook\b", r"\blaptops?\b", r"\btablets?\b", r"\bsmart ?watches?\b",
+        r"\bfitness bands?\b", r"\bearbuds?\b", r"\bearphones?\b", r"\bheadphones?\b",
+        r"\bbluetooth speakers?\b", r"\bsoundbars?\b", r"\bpower ?banks?\b",
+        r"\bchargers?\b", r"\bpower adapters?\b", r"\bsmart tvs?\b", r"\boled tvs?\b",
+        r"\btelevisions?\b", r"\bmonitors?\b", r"\bprojectors?\b", r"\bcameras?\b",
+        r"\bdslr\b", r"\bmirrorless\b", r"\brouters?\b", r"\bwi[ -]?fi\b",
+        r"\bplaystation\b", r"\bps5\b", r"\bxbox\b", r"\bgaming consoles?\b",
+        r"\bgraphics cards?\b", r"\bgpus?\b", r"\bkindle\b", r"\bsmart bulbs?\b",
+        r"\bsecurity cameras?\b", r"\bbluetooth\b", r"\bsamsung galaxy\b",
+        r"\bgoogle pixel\b", r"\boneplus\s+\d", r"\bredmi note\b",
+    ),
+    "Fashion & Clothing": (
+        r"\bsarees?\b", r"\bsaris?\b", r"\blehengas?\b", r"\bkurtas?\b",
+        r"\bsalwar\b", r"\bblouses?\b", r"\bethnic wear\b", r"\bdresses?\b",
+        r"\bshirts?\b", r"\bt-?shirts?\b", r"\bjeans\b", r"\bdenim\b",
+        r"\btrousers?\b", r"\bpants\b", r"\bjackets?\b", r"\bcoats?\b",
+        r"\bsweaters?\b", r"\bhoodies?\b", r"\bsuits?\b", r"\bskirts?\b",
+        r"\btops\b", r"\bclothing\b", r"\bapparel\b", r"\bactivewear\b",
+        r"\bsportswear\b", r"\bnightwear\b", r"\binnerwear\b",
+    ),
+    "Shoes & Accessories": (
+        r"\bshoes?\b", r"\bsneakers?\b", r"\bboots?\b", r"\bsandals?\b",
+        r"\bslippers?\b", r"\bflip[ -]?flops?\b", r"\bheels?\b", r"\bloafers?\b",
+        r"\brunning shoes?\b", r"\bhandbags?\b", r"\bpurses?\b", r"\bwallets?\b",
+        r"\bbackpacks?\b", r"\bluggage\b", r"\bsuitcases?\b", r"\bsunglasses\b",
+        r"\bwristwatches?\b", r"\bwatches\b", r"\bbelts?\b", r"\bjewellery\b",
+        r"\bjewelry\b", r"\bbracelets?\b", r"\bnecklaces?\b", r"\bearrings?\b",
+        r"\brings\b", r"\bcaps?\b", r"\bhats?\b", r"\bscarves?\b",
+    ),
+    "Home & Kitchen Products": (
+        r"\bair fryers?\b", r"\bmixer grinders?\b", r"\bblenders?\b",
+        r"\bcoffee makers?\b", r"\bespresso machines?\b", r"\belectric kettles?\b",
+        r"\btoasters?\b", r"\bpressure cookers?\b", r"\bcookware\b", r"\bnon[ -]?stick\b",
+        r"\bkitchen appliances?\b", r"\brefrigerators?\b", r"\bwashing machines?\b",
+        r"\bair conditioners?\b", r"\bvacuum cleaners?\b", r"\brobot vacuums?\b",
+        r"\bwater purifiers?\b", r"\bwater filters?\b", r"\bceiling fans?\b",
+        r"\bmicrowave ovens?\b", r"\bsofas?\b", r"\bmattresses?\b", r"\bbedsheets?\b",
+        r"\bcurtains?\b", r"\bpillows?\b", r"\bhome decor\b", r"\bfurniture\b",
+        r"\bstorage organizers?\b", r"\bkitchen utensils?\b", r"\bcookers?\b",
+        r"\btable lamps?\b", r"\bled bulbs?\b", r"\broom heaters?\b",
+    ),
+}
+
+VALID_CATEGORIES = (*CATEGORY_PATTERNS.keys(), CATEGORY_ALL)
 
 
 @dataclass(frozen=True)
-class Trend:
+class ProductLead:
     title: str
+    category: str
     traffic: str
     published: str
-    category: str
     search_url: str
 
 
@@ -67,14 +100,13 @@ def descendant_text(element: ET.Element, wanted: str) -> str:
 
 
 def classify(title: str) -> str | None:
-    folded = title.casefold()
-    for category, patterns in CATEGORY_PATTERNS:
-        if any(re.search(pattern, folded, flags=re.IGNORECASE) for pattern in patterns):
+    for category, patterns in CATEGORY_PATTERNS.items():
+        if any(re.search(pattern, title, flags=re.IGNORECASE) for pattern in patterns):
             return category
     return None
 
 
-def fetch_trends(timeout: int = 25) -> tuple[list[Trend], list[Trend], int]:
+def fetch_product_leads(timeout: int = 25) -> tuple[list[ProductLead], int]:
     try:
         response = requests.get(
             RSS_URL,
@@ -83,19 +115,18 @@ def fetch_trends(timeout: int = 25) -> tuple[list[Trend], list[Trend], int]:
         )
         response.raise_for_status()
     except requests.RequestException:
-        raise RuntimeError("Could not retrieve the India Google Trends RSS feed. Retry later.") from None
+        raise RuntimeError("Could not retrieve India's Google Trends feed. Retry later.") from None
 
     try:
         root = ET.fromstring(response.content)
     except ET.ParseError:
-        raise RuntimeError("The Google Trends feed returned invalid XML.") from None
+        raise RuntimeError("Google Trends returned an invalid RSS/XML feed.") from None
 
-    feed_items = [node for node in root.iter() if local_name(node.tag) == "item"]
-    product_trends: list[Trend] = []
-    unclassified_trends: list[Trend] = []
+    items = [node for node in root.iter() if local_name(node.tag) == "item"]
+    leads: list[ProductLead] = []
     seen: set[str] = set()
 
-    for item in feed_items:
+    for item in items:
         title = descendant_text(item, "title")
         if not title:
             continue
@@ -105,120 +136,187 @@ def fetch_trends(timeout: int = 25) -> tuple[list[Trend], list[Trend], int]:
         seen.add(key)
 
         category = classify(title)
-        trend = Trend(
-            title=title,
-            traffic=descendant_text(item, "approx_traffic") or "Not provided",
-            published=descendant_text(item, "pubDate") or "Not provided",
-            category=category or "Unclassified — check manually",
-            search_url=f"https://www.google.com/search?q={quote_plus(title)}",
+        if not category:
+            continue
+
+        leads.append(
+            ProductLead(
+                title=title[:300],
+                category=category,
+                traffic=descendant_text(item, "approx_traffic") or "Not provided",
+                published=descendant_text(item, "pubDate") or "Not provided",
+                search_url=f"https://www.google.com/search?q={quote_plus(title)}",
+            )
         )
-        if category:
-            product_trends.append(trend)
-        else:
-            unclassified_trends.append(trend)
 
-    return product_trends, unclassified_trends, len(feed_items)
+    return leads, len(items)
 
 
-def build_message(
-    trends: list[Trend],
-    fallback_topics: list[Trend],
-    total_feed_items: int,
-) -> str:
-    lines = [
-        "📈 INDIA PRODUCT-TREND DIGEST",
-        "",
-        "Google Trends is a search-interest signal, not proof of product demand or sales.",
-        "No Amazon product listings or prices are fetched by this workflow.",
-        f"Feed entries checked: {total_feed_items}",
-        "",
-    ]
+def pending_id(lead: ProductLead) -> str:
+    india_day = datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
+    raw = f"{india_day}|{lead.category}|{lead.title.casefold()}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:32]
 
-    if trends:
-        lines.append(f"PRODUCT-RELATED MATCHES: {len(trends)}")
-        for number, trend in enumerate(trends, start=1):
-            lines.extend([
-                "",
-                f"{number}. {trend.title}",
-                f"   Suggested category: {trend.category}",
-                f"   Approx. search traffic: {trend.traffic}",
-                f"   Trend started/updated: {trend.published}",
-                f"   Research: {trend.search_url}",
-            ])
-    elif fallback_topics:
-        lines.extend([
-            "No trend title matched the current product-category keywords.",
-            "",
-            "OTHER LIVE TRENDS — MANUAL CHECK REQUIRED",
-            "These are general trending topics, NOT confirmed product trends. Check whether any points to a genuine product opportunity:",
-        ])
-        for number, trend in enumerate(fallback_topics[:5], start=1):
-            lines.extend([
-                "",
-                f"{number}. {trend.title}",
-                f"   Search traffic: {trend.traffic}",
-                f"   Trend started/updated: {trend.published}",
-                f"   Research: {trend.search_url}",
-            ])
-    else:
-        lines.append("The feed returned no usable trend entries in this run.")
 
-    if trends:
-        lines.extend([
-            "",
-            "NEXT ACTION",
-            "1) Open a trend's research link and verify a relevant product on Amazon.in.",
-            "2) Generate its affiliate link yourself using SiteStripe and your approved Tracking ID.",
-            "3) Run: python src/submit_manual_product.py",
-            "4) Review the private Telegram draft and choose Approve or Reject.",
-        ])
-    else:
-        lines.extend([
-            "",
-            "NEXT ACTION",
-            "Manually inspect any useful research topics. Do not treat them as products until verified.",
-        ])
+def submit_pending(
+    worker_url: str,
+    api_secret: str,
+    lead: ProductLead,
+) -> tuple[str, bool]:
+    """Save lead in D1; return (id, newly_created)."""
+    identifier = pending_id(lead)
+    product = {
+        "name": lead.title,
+        "description": "Google Trends India signal. Research lead only; not an Amazon listing or verified offer.",
+        "category": lead.category,
+        "kind": "trend_lead",
+        "source": "google_trends_india",
+        "traffic": lead.traffic,
+        "published": lead.published,
+        "search_url": lead.search_url,
+        "is_test": False,
+    }
+    try:
+        response = requests.post(
+            worker_url.rstrip("/") + "/api/pending",
+            headers={"Authorization": f"Bearer {api_secret}"},
+            json={"id": identifier, "product": product},
+            timeout=25,
+        )
+    except requests.RequestException:
+        raise RuntimeError("Could not connect to the Cloudflare review service.") from None
 
-    lines.extend([
-        "",
-        "No affiliate links were created and nothing was published to a public channel.",
-        "Telegram public publishing remains disabled pending Amazon confirmation that the channel is an eligible promotional property.",
-    ])
-    message = "\n".join(lines)
-    if len(message) > 4000:
-        message = message[:3900] + "\n\nDigest shortened to fit Telegram."
-    return message
+    if response.status_code == 409:
+        # Same category/title has already been submitted today; do not spam
+        # the admin chat with duplicate review cards at the next scheduled run.
+        return identifier, False
+    if not response.ok:
+        raise RuntimeError(
+            f"Cloudflare review service returned HTTP {response.status_code}. "
+            "Check REVIEW_WORKER_URL and PENDING_API_SECRET."
+        )
+    try:
+        data = response.json()
+    except ValueError:
+        raise RuntimeError("Cloudflare review service returned an invalid response.") from None
+    if data.get("ok") is not True:
+        raise RuntimeError("Cloudflare review service did not confirm the saved trend lead.")
+    return identifier, True
+
+
+def preview_text(lead: ProductLead) -> str:
+    return (
+        "🔎 TREND LEAD — PRODUCT RESEARCH\n\n"
+        f"📂 Category: {lead.category}\n"
+        f"🔥 Trending search: {lead.title}\n"
+        f"📊 Approx. search traffic: {lead.traffic}\n"
+        f"🕒 Trend date: {lead.published}\n"
+        f"🔍 Research: {lead.search_url}\n\n"
+        "⚠️ This is a Google Trends search signal, NOT a confirmed Amazon product, "
+        "price, deal, or proof of sales.\n\n"
+        "✅ Approve = save this idea for manual product research.\n"
+        "❌ Reject = discard this idea.\n"
+        "Approval does not publish anything. Find the actual product and create "
+        "a SiteStripe link separately after checking it yourself."
+    )
+
+
+def send_review_card(bot: TelegramBot, chat_id: str, lead: ProductLead, identifier: str) -> None:
+    keyboard = {
+        "inline_keyboard": [[
+            {"text": "✅ Approve idea", "callback_data": f"approve:{identifier}"},
+            {"text": "❌ Reject idea", "callback_data": f"reject:{identifier}"},
+        ]]
+    }
+    bot.send_message(
+        chat_id,
+        preview_text(lead),
+        disable_link_preview=True,
+        reply_markup=keyboard,
+    )
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Send India product-trend ideas to your private Telegram review chat.")
-    parser.add_argument("--limit", type=int, default=5, help="Maximum product trends to include (1–10).")
+    parser = argparse.ArgumentParser(
+        description="Find India product-related trend leads and send private Telegram approval cards."
+    )
+    parser.add_argument(
+        "--category",
+        choices=VALID_CATEGORIES,
+        default=CATEGORY_ALL,
+        help="Product category to search. Scheduled runs default to all categories.",
+    )
+    parser.add_argument("--limit", type=int, default=10, help="Maximum candidates per run (1–10).")
     args = parser.parse_args()
+
     if not 1 <= args.limit <= 10:
         print("--limit must be between 1 and 10.", file=sys.stderr)
         return 2
 
-    try:
-        trends, unclassified, total_feed_items = fetch_trends()
-        selected = trends[:args.limit]
-        # Show general topics separately only when no clear product category matched.
-        fallback_topics = unclassified[:5] if not selected else []
-        admin_chat_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
-        if not admin_chat_id:
-            raise RuntimeError("Missing TELEGRAM_ADMIN_CHAT_ID environment variable.")
-        bot = TelegramBot()
-        bot.send_message(
-            admin_chat_id,
-            build_message(selected, fallback_topics, total_feed_items=total_feed_items),
-            disable_link_preview=True,
-        )
-    except (RuntimeError, TelegramAPIError, ValueError) as exc:
-        print(f"Trend digest failed: {exc}", file=sys.stderr)
+    worker_url = os.getenv("REVIEW_WORKER_URL", "").strip()
+    api_secret = os.getenv("PENDING_API_SECRET", "").strip()
+    chat_id = os.getenv("TELEGRAM_ADMIN_CHAT_ID", "").strip()
+
+    missing = [
+        name for name, value in (
+            ("REVIEW_WORKER_URL", worker_url),
+            ("PENDING_API_SECRET", api_secret),
+            ("TELEGRAM_ADMIN_CHAT_ID", chat_id),
+        ) if not value
+    ]
+    if missing:
+        print(f"Missing required configuration: {', '.join(missing)}", file=sys.stderr)
+        return 1
+    if not worker_url.startswith("https://"):
+        print("REVIEW_WORKER_URL must use HTTPS.", file=sys.stderr)
         return 1
 
-    print(f"Sent {len(selected)} product-related trend(s) and {len(fallback_topics)} unclassified fallback topic(s).")
-    print("No Amazon data was scraped; no affiliate product was published.")
-    return 0
+    try:
+        leads, feed_count = fetch_product_leads()
+        if args.category != CATEGORY_ALL:
+            leads = [lead for lead in leads if lead.category == args.category]
+        leads = leads[:args.limit]
+
+        bot = TelegramBot()
+        created = 0
+        duplicates = 0
+        for lead in leads:
+            identifier, is_new = submit_pending(worker_url, api_secret, lead)
+            if not is_new:
+                duplicates += 1
+                continue
+            send_review_card(bot, chat_id, lead, identifier)
+            created += 1
+
+        if created == 0:
+            if leads and duplicates == len(leads):
+                message = (
+                    "📈 INDIA PRODUCT-TREND SEARCH\n\n"
+                    f"Category: {args.category}\n"
+                    f"Google Trends entries checked: {feed_count}\n\n"
+                    "All matching ideas from this India day were already sent for review. "
+                    "No duplicate approval cards were sent."
+                )
+            else:
+                message = (
+                    "📈 INDIA PRODUCT-TREND SEARCH\n\n"
+                    f"Category: {args.category}\n"
+                    f"Google Trends entries checked: {feed_count}\n\n"
+                    "No matching product-category trend leads were found in this feed. "
+                    "Try All categories or run the next scheduled search."
+                )
+            bot.send_message(chat_id, message, disable_link_preview=True)
+
+        print(
+            f"Feed entries: {feed_count}; matching leads: {len(leads)}; "
+            f"new Telegram review cards: {created}; duplicates skipped: {duplicates}."
+        )
+        print("Trend leads are research ideas only; no Amazon product listing was scraped or published.")
+        return 0
+
+    except (RuntimeError, TelegramAPIError, ValueError) as exc:
+        print(f"Product trend discovery failed: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
