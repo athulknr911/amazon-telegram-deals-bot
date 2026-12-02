@@ -86,18 +86,18 @@ def register_pending(
 
 
 def format_preview(name: str, note: str, affiliate_url: str) -> str:
-    note_text = note if note else "No additional note supplied."
+    note_text = note if note else "See the product details on Amazon."
     return (
-        "📝 MANUAL PRODUCT — PRIVATE REVIEW ONLY\n\n"
-        f"📦 {name}\n\n"
-        f"🧾 Your note: {note_text}\n\n"
-        f"🔗 Amazon affiliate link: {affiliate_url}\n\n"
-        "As an Amazon Associate I earn from qualifying purchases.\n\n"
-        "This is a private review preview. No public channel post will be made. "
-        "Do not enable public publishing unless Amazon confirms your Telegram "
-        "channel is an accepted promotional property."
+        "📝 MANUAL PRODUCT — PRIVATE REVIEW ONLY\\n\\n"
+        "POST DRAFT — check every detail before using it on an eligible site\\n\\n"
+        f"{name}\\n"
+        f"{note_text}\\n\\n"
+        f"🔗 View product: {affiliate_url} (paid link)\\n\\n"
+        "As an Amazon Associate I earn from qualifying purchases.\\n\\n"
+        "This draft is for private review only. No public channel post will be made. "
+        "Do not use it on Telegram or another promotional property unless Amazon "
+        "confirms that exact property is eligible."
     )
-
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Submit an Amazon.in SiteStripe product for private Telegram review.")
