@@ -3,8 +3,10 @@ name: India product trend digest
 on:
   workflow_dispatch:
   schedule:
-    # 09:00 India Standard Time (UTC+05:30), once per day.
     - cron: "30 3 * * *"
+    - cron: "30 7 * * *"
+    - cron: "30 11 * * *"
+    - cron: "30 15 * * *"
 
 permissions:
   contents: read
@@ -17,9 +19,11 @@ jobs:
   send-private-trend-digest:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
