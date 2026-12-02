@@ -1,13 +1,58 @@
 # Amazon India Affiliate → Telegram Deals Bot
 
-Python starter project for searching Amazon.in through the official Creators API, evaluating products, and later sending candidates for manual Telegram approval.
+Python project for searching Amazon.in through the official Creators API, evaluating products, and sending candidates to Telegram for manual approval before publishing.
 
 ## Current functionality
 
 - Sample-data scoring: `python src/main.py`
 - Amazon.in Creators API keyword search: `python src/search_amazon.py --keywords "wireless headphones"`
-- Search output is saved locally to `data/live_products.json` (ignored by Git).
-- No live search automatically publishes to Telegram.
+- Telegram Chat ID lookup: `python get_telegram_chat_id.py`
+- Telegram private-chat test: `python src/send_telegram_test.py`
+- GitHub Actions workflow: Actions → **Telegram connection test**
+- Live Amazon search output is saved to `data/live_products.json` locally or as a short-lived GitHub Actions artifact.
+- A product search does not automatically publish to Telegram.
+
+## Telegram bot setup (Windows Git Bash)
+
+1. Create a bot using [@BotFather](https://t.me/BotFather).
+2. If the token was ever pasted into a chat, issue a new token with BotFather before using it.
+3. Copy `.env.example` to `.env`:
+   
+   ```bash
+   cp .env.example .env
+   ```
+
+4. Open `.env` locally and enter your new Telegram bot token:
+
+   ```dotenv
+   TELEGRAM_BOT_TOKEN=your_new_bot_token
+   TELEGRAM_CHAT_ID=
+   ```
+
+5. Open the bot in Telegram and send `/start`.
+6. Find the chat ID:
+
+   ```bash
+   python get_telegram_chat_id.py
+   ```
+
+7. Copy the private chat ID printed by the script into `TELEGRAM_CHAT_ID` in your local `.env`.
+8. Test the bot:
+
+   ```bash
+   python src/send_telegram_test.py
+   ```
+
+The lookup tool checks whether a webhook is configured. Telegram does not allow `getUpdates` polling while a webhook is active. The tool does not remove or modify an existing webhook.
+
+## GitHub Actions Telegram setup
+
+In GitHub → Settings → Secrets and variables → Actions, add:
+
+- `TELEGRAM_BOT_TOKEN`
+- `TELEGRAM_CHAT_ID`
+
+Then open Actions → **Telegram connection test** → Run workflow. This sends a test message to the configured chat; it does not publish products.
 
 ## Amazon Creators API configuration
 
@@ -17,12 +62,11 @@ Create an approved Creators API application in Amazon Associates Central and obt
 - Credential Version
 - Amazon.in Partner Tag (Associates tracking ID, usually ending in `-21`)
 
-Copy `.env.example` to `.env` and fill these values locally. The `.env` file is ignored by Git.
+Add these as local `.env` values or GitHub Actions secrets:
 
-Required environment variables:
 - `AMAZON_CREATOR_CLIENT_ID`
 - `AMAZON_CREATOR_CLIENT_SECRET`
-- `AMAZON_CREDENTIAL_VERSION` (use the exact version assigned by Amazon; Amazon.in is in the EU token region, commonly version `3.2`)
+- `AMAZON_CREDENTIAL_VERSION` (use the exact version assigned by Amazon)
 - `AMAZON_PARTNER_TAG`
 - `AMAZON_MARKETPLACE=www.amazon.in`
 
@@ -41,15 +85,9 @@ python src/search_amazon.py --keywords "wireless headphones"
 
 On Ubuntu/WSL2 activate with `source venv/bin/activate`. On Windows PowerShell use `venv\\Scripts\\Activate.ps1`.
 
-## Run with GitHub Actions
+## Run Amazon search with GitHub Actions
 
-Add these repository Actions secrets under Settings → Secrets and variables → Actions:
-- `AMAZON_CREATOR_CLIENT_ID`
-- `AMAZON_CREATOR_CLIENT_SECRET`
-- `AMAZON_CREDENTIAL_VERSION`
-- `AMAZON_PARTNER_TAG`
-
-Then open Actions → **Amazon Creators API search** → Run workflow, enter search keywords, and run. The JSON summary is uploaded as a short-lived workflow artifact.
+Add the four Amazon secrets above, then open Actions → **Amazon Creators API search** → Run workflow, enter search keywords, and run.
 
 ## Important API limitations
 
@@ -61,6 +99,7 @@ The current SearchItems request asks for product title, image, current offer pri
 - Never paste credentials into chat, issues, commits, or workflow logs.
 - Rotate credentials immediately if they are accidentally exposed.
 - GitHub Actions secrets are used only at runtime.
+- The `.env` file is ignored by Git.
 
 ## Amazon and Telegram compliance
 
