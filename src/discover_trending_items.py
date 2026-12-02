@@ -188,6 +188,8 @@ def build_message(
     if len(message) > 4000:
         message = message[:3900] + "\n\nDigest shortened to fit Telegram."
     return message
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Send India product-trend ideas to your private Telegram review chat.")
     parser.add_argument("--limit", type=int, default=5, help="Maximum product trends to include (1–10).")
