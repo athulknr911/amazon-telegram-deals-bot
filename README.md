@@ -1,35 +1,67 @@
 # Amazon India Affiliate → Telegram Deals Bot
 
-Starter project for discovering and scoring product offers, sending them for manual review, and publishing approved offers to a Telegram channel.
+Python starter project for searching Amazon.in through the official Creators API, evaluating products, and later sending candidates for manual Telegram approval.
 
-## Current phase: sample-data scoring only
+## Current functionality
 
-This repository currently uses fictional sample products in `data/products.json`. It does not access Amazon, claim real price history, or post to Telegram.
+- Sample-data scoring: `python src/main.py`
+- Amazon.in Creators API keyword search: `python src/search_amazon.py --keywords "wireless headphones"`
+- Search output is saved locally to `data/live_products.json` (ignored by Git).
+- No live search automatically publishes to Telegram.
 
-## Run locally
+## Amazon Creators API configuration
+
+Create an approved Creators API application in Amazon Associates Central and obtain:
+- Credential ID
+- Credential Secret
+- Credential Version
+- Amazon.in Partner Tag (Associates tracking ID, usually ending in `-21`)
+
+Copy `.env.example` to `.env` and fill these values locally. The `.env` file is ignored by Git.
+
+Required environment variables:
+- `AMAZON_CREATOR_CLIENT_ID`
+- `AMAZON_CREATOR_CLIENT_SECRET`
+- `AMAZON_CREDENTIAL_VERSION` (use the exact version assigned by Amazon; Amazon.in is in the EU token region, commonly version `3.2`)
+- `AMAZON_PARTNER_TAG`
+- `AMAZON_MARKETPLACE=www.amazon.in`
+
+The client uses OAuth 2.0 and the official Creators API `SearchItems` endpoint. It does not use deprecated PA-API 5.0 credentials.
+
+## Run locally (Windows Git Bash)
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python src/main.py
+python -m venv venv
+source venv/Scripts/activate
+pip install -r requirements.txt
+cp .env.example .env
+# Edit .env locally and enter your own credentials
+python src/search_amazon.py --keywords "wireless headphones"
 ```
 
-On Windows PowerShell, activate with `.venv\\Scripts\\Activate.ps1`.
+On Ubuntu/WSL2 activate with `source venv/bin/activate`. On Windows PowerShell use `venv\\Scripts\\Activate.ps1`.
 
-## GitHub Actions
+## Run with GitHub Actions
 
-The workflow `.github/workflows/product-discovery.yml` can be run manually from the Actions tab and is scheduled for 09:00 and 18:00 India Standard Time (UTC+05:30). Scheduled runs can be delayed by GitHub.
+Add these repository Actions secrets under Settings → Secrets and variables → Actions:
+- `AMAZON_CREATOR_CLIENT_ID`
+- `AMAZON_CREATOR_CLIENT_SECRET`
+- `AMAZON_CREDENTIAL_VERSION`
+- `AMAZON_PARTNER_TAG`
 
-## Scoring
+Then open Actions → **Amazon Creators API search** → Run workflow, enter search keywords, and run. The JSON summary is uploaded as a short-lived workflow artifact.
 
-The starter heuristic considers rating, review count, supplied discount percentage, and a simple value proxy. It is a configurable filter—not a guarantee of quality or genuine savings. Historical price trend will be added only after a compliant price-data source and retention rules are confirmed.
+## Important API limitations
+
+The current SearchItems request asks for product title, image, current offer price, savings, and availability. It does not retrieve customer rating/review totals in this implementation, and it does not provide historical price charts. Those fields must not be invented or inferred. Historical price monitoring needs a compliant source and permitted retention approach.
 
 ## Security
 
-- Never commit tokens, API keys, passwords, or `.env` files.
-- Add credentials only as GitHub Actions repository secrets when needed.
-- This is a public repository; all committed code and data are publicly visible.
+- This repository is public. Never commit real credentials, access tokens, `.env`, or private output files.
+- Never paste credentials into chat, issues, commits, or workflow logs.
+- Rotate credentials immediately if they are accidentally exposed.
+- GitHub Actions secrets are used only at runtime.
 
 ## Amazon and Telegram compliance
 
-Before using live product data or affiliate links, confirm current Amazon Associates / Creators API rules, account eligibility, required disclosures, price display freshness, and whether the intended Telegram promotion channel is accepted under the applicable program terms. Do not scrape Amazon product pages.
+Confirm your account's current Creators API eligibility and Amazon Associates policies before live promotion. Verify whether your intended Telegram channel is an accepted promotional property and use the required affiliate disclosure. Do not scrape Amazon product pages. Follow Amazon's current rules for price/availability display and caching.
