@@ -63,6 +63,7 @@ class TelegramBot:
         chat_id: str | int,
         text: str,
         disable_link_preview: bool = True,
+        reply_markup: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         if not str(chat_id).strip():
             raise ValueError("chat_id cannot be empty")
@@ -76,4 +77,6 @@ class TelegramBot:
             "text": text,
             "link_preview_options": {"is_disabled": disable_link_preview},
         }
+        if reply_markup is not None:
+            payload["reply_markup"] = reply_markup
         return self._call("sendMessage", payload)
