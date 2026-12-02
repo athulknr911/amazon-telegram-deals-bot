@@ -147,8 +147,13 @@ async function handleCallback(update, env) {
       return;
     }
 
-    await answerCallback(env, callback.id, "Product rejected.");
-    await updateReviewMessage(env, callback, `❌ REJECTED\n\n${product.name}\n\nThis product was not published.`);
+    const rejectedLabel = product.kind === "trend_lead" ? "Trend idea" : "Product";
+    await answerCallback(env, callback.id, `${rejectedLabel} rejected.`);
+    await updateReviewMessage(
+      env,
+      callback,
+      `❌ REJECTED\n\n${product.name}\n\nThis ${rejectedLabel.toLowerCase()} was not published.`,
+    );
     return;
   }
 
@@ -164,6 +169,29 @@ async function handleCallback(update, env) {
       env,
       callback,
       `🧪 TEST PRODUCT — NOT PUBLISHABLE\n\n${product.name}\n\nThis fictional sample was not posted to the public channel.`,
+    );
+    return;
+  }
+
+  // Google Trends candidates are research leads, never publishable product listings.
+  // Approving a lead only saves the idea for manual Amazon product verification.
+  if (product.kind === "trend_lead") {
+    const result = await env.DB.prepare(
+      "UPDATE pending_products SET status = 'approved_waiting_publish', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pending'"
+    ).bind(senderId, id).run();
+
+    if ((result.meta?.changes ?? 0) !== 1) {
+      await answerCallback(env, callback.id, "This review was already handled.", true);
+      return;
+    }
+
+    await answerCallback(env, callback.id, "Idea approved for manual product research. Nothing was published.");
+    const category = String(product.category || "Uncategorized");
+    const researchUrl = String(product.search_url || "");
+    await updateReviewMessage(
+      env,
+      callback,
+      `✅ IDEA APPROVED — MANUAL PRODUCT RESEARCH\n\n${product.name}\nCategory: ${category}\n\nThis is only a search-trend signal, not an Amazon product listing or verified deal. Find and check the actual product on Amazon.in, create a SiteStripe link, and submit that product for a separate review.\n\n${researchUrl}\n\nNothing was published to a public channel.`,
     );
     return;
   }
