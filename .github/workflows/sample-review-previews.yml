@@ -12,6 +12,8 @@ jobs:
     env:
       TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
       TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+      REVIEW_WORKER_URL: ${{ secrets.REVIEW_WORKER_URL }}
+      PENDING_API_SECRET: ${{ secrets.PENDING_API_SECRET }}
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -29,6 +31,8 @@ jobs:
         run: |
           test -n "$TELEGRAM_BOT_TOKEN" || (echo "Missing TELEGRAM_BOT_TOKEN secret" && exit 1)
           test -n "$TELEGRAM_ADMIN_CHAT_ID" || (echo "Missing TELEGRAM_ADMIN_CHAT_ID secret" && exit 1)
+          test -n "$REVIEW_WORKER_URL" || (echo "Missing REVIEW_WORKER_URL secret" && exit 1)
+          test -n "$PENDING_API_SECRET" || (echo "Missing PENDING_API_SECRET secret" && exit 1)
 
-      - name: Send sample previews to private review chat
+      - name: Send sample previews with approval buttons
         run: python src/send_sample_previews.py
