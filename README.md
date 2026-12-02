@@ -71,20 +71,31 @@ Then open Actions → **Telegram connection test** → Run workflow. This sends 
 
 ## Automated India product-trend discovery
 
-The **India product trend digest** workflow runs daily at 09:00 IST (03:30 UTC) and can also be started manually:
+The **India product trend digest** workflow can be run manually with a category selection or automatically four times per day:
 
-1. Open GitHub → Actions → **India product trend digest**.
-2. Select **Run workflow** to request a digest immediately.
-3. The workflow reads Google's public India Trending Now RSS feed and checks trend titles against a conservative list of product categories.
-4. It sends up to five matching trend ideas to `TELEGRAM_ADMIN_CHAT_ID`, your private review chat.
+- 09:00 IST
+- 13:00 IST
+- 17:00 IST
+- 21:00 IST
+
+The scheduled runs search **all categories**. A manual GitHub Actions run lets you select one:
+- Electronics & Gadgets
+- Fashion & Clothing
+- Shoes & Accessories
+- Home & Kitchen Products
+- All categories — I love good deals!
+
+The workflow reads Google's public India Trending Now RSS feed, then matches trend titles against product-related terms in those categories. Each matching trend is saved in the Cloudflare D1 review queue and sent to the private Telegram chat with **Approve idea** and **Reject idea** buttons. Repeated matching titles on the same India calendar day are deduplicated.
+
+Approval means **save this trend idea for manual product research**. It does not approve an Amazon listing, create an affiliate link, or publish a public Telegram post. A trend is a search-interest signal, not proof of product demand, sales, stock, price, or a deal. The workflow does not scrape Amazon or fetch Amazon product listings.
 
 Required GitHub Actions secrets:
 - `TELEGRAM_BOT_TOKEN`
 - `TELEGRAM_ADMIN_CHAT_ID`
+- `REVIEW_WORKER_URL`
+- `PENDING_API_SECRET`
 
-This digest is a research signal, not proof of product demand, product availability, sales, or an Amazon deal. It does not scrape Amazon, retrieve Amazon prices, or create affiliate links. Google may change the RSS feed format or availability; the workflow can fail if that happens.
-
-After choosing a relevant trend, manually verify a suitable product on Amazon.in, create a tagged link using SiteStripe, and submit it with `python src/submit_manual_product.py`. The product then enters the private Cloudflare/Telegram review flow.
+After approval, verify a real product yourself on Amazon.in, create a tagged link using SiteStripe, and submit the actual product with `python src/submit_manual_product.py` for a separate private review. Public channel publishing stays disabled until Amazon confirms that your exact Telegram channel is an eligible promotional property.
 
 ## Manual Amazon.in product review (no Creators API required)
 
