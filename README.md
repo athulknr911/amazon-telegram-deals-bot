@@ -97,6 +97,19 @@ Required GitHub Actions secrets:
 
 After approval, verify a real product yourself on Amazon.in, create a tagged link using SiteStripe, and submit the actual product with `python src/submit_manual_product.py` for a separate private review. Public channel publishing stays disabled until Amazon confirms that your exact Telegram channel is an eligible promotional property.
 
+
+## Product research configuration
+
+The Cloudflare Worker uses Brave Search Web Search to find public, non-Amazon sources for a product title or ASIN parsed from your SiteStripe URL. Configure the key as a Worker secret:
+
+```bash
+cd cloudflare/worker
+npx wrangler secret put BRAVE_SEARCH_API_KEY
+```
+
+Create the key in the [Brave Search API dashboard](https://brave.com/search/api/). Search API usage is metered; check the plan and current usage pricing in your Brave dashboard. The Worker does not scrape Amazon product pages. It records the input product URL, category, up to three independent research sources, and an optional image URL you provide. It never retrieves prices, availability, ratings, or review counts.
+
+You may send these optional fields with the link: `Title:`, `Category:`, `Details:`, and `Image URL:`. Use image files you own or are permitted to republish. Approval publishes to the channel only after `ENABLE_CHANNEL_PUBLISHING=true`; this remains `false` until your channel's promotional-property eligibility is confirmed.
 ## Send an Amazon.in affiliate URL directly to Telegram
 
 You can now send a long Amazon.in SiteStripe URL to the bot's **private chat**. The Cloudflare Worker saves a review item and replies with a post draft and **Approve draft / Reject draft** buttons.
