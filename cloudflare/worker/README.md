@@ -96,24 +96,38 @@ Then run the **Sample product review previews** workflow. It sends fictional pro
 
 ## 7. Send an affiliate URL directly to the private bot
 
-After deploying the updated Worker and registering the webhook, open your bot's **private chat** and send one long SiteStripe URL from Amazon.in. The link must be HTTPS and include its Associates Tracking ID as a `tag=` query parameter. Shortened links are not accepted.
+Product research uses the Brave Search Web Search API. Create a Brave Search API key from the [Brave Search API dashboard](https://brave.com/search/api/) and add it as a Cloudflare Worker secret:
 
-For a richer draft, send the product name and details with the URL:
+```bash
+cd cloudflare/worker
+npx wrangler secret put BRAVE_SEARCH_API_KEY
+```
+
+Paste the key only into the Wrangler secure prompt. Do not put it in Git, `.env.example`, Telegram, or a public issue. Brave Search API is usage-metered; check the current plan and usage limits in the Brave dashboard before using it at scale.
+
+After the secret is configured, open the bot's **private chat** and send one long SiteStripe URL from Amazon.in. You may include a product title, category, details you have checked, and an image URL you own or have permission to use:
 
 ```text
 Title: Exact product name
+Category: Electronics & Gadgets
 Details: Two or three features you personally verified
+Image URL: https://your-image-host.example/product.jpg
 Affiliate URL: https://www.amazon.in/...
 ```
 
-If the URL contains a readable product-name slug, the bot can use that title and create a neutral draft. If it does not, the bot asks you to provide the exact title. It then sends a private draft with **Approve draft** and **Reject draft** buttons. Approving saves the draft as approved-but-not-published; it does not post to the public channel.
+The URL must be HTTPS, use `amazon.in` or `www.amazon.in`, and include the Associates Tracking ID as a `tag=` query parameter. Send one affiliate URL per message; shortened links are not accepted. The Worker searches independent public web results, skips Amazon product pages, infers a category, and displays up to three source references. The title can be parsed from the URL path; if the link only contains an ASIN, include the exact product title for best results.
 
-**Research limitation:** this implementation does not scrape Amazon pages or automatically verify specifications, prices, availability, ratings, or reviews. It creates a Google search link for the exact title so you can check independent information, and uses only the title parsed from the link plus details you provide. Do not treat the draft as fact-checked until you have checked it.
+The bot sends a private research card and a post draft with **Approve & publish** / **Reject** buttons. Product highlights are short web-search excerpts; verify them at the linked sources before approval. The draft includes the Amazon URL, category, optional manually provided image, research references, and the affiliate disclosure. Prices, stock, ratings and reviews are not retrieved or added.
 
-To enable incoming message handling:
+The image URL is optional. Use only images you own or are authorized to republish. Supplying an image URL does not establish permission to use it.
+
+### Deploy and enable message handling
+
 1. Pull the latest repository changes.
 2. Deploy the Worker using `npx wrangler deploy`.
-3. Run `python scripts/register_telegram_webhook.py` from the repository root. This updates the Telegram webhook to accept both messages and button callbacks.
+3. Register the Telegram webhook using `python scripts/register_telegram_webhook.py`. It must subscribe to both `message` and `callback_query` updates.
+
+Approval publishes to the configured channel only when `ENABLE_CHANNEL_PUBLISHING=true`. The repository keeps it set to `false` by default. Do not enable channel publishing until Amazon confirms that your declared channel is an eligible promotional property and you have checked the current Associates terms. When disabled, approval saves the draft as approved-but-not-published.
 
 ## 8. Publishing safety gate
 
