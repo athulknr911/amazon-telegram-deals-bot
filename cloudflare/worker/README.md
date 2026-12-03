@@ -1,6 +1,6 @@
-# Cloudflare approval webhook
+# Cloudflare Telegram URL and approval webhook
 
-This Worker receives Telegram inline-keyboard callback events, validates the Telegram webhook secret and your private Telegram user/chat IDs, and records decisions in D1.
+This Worker receives private Telegram messages and inline-keyboard callbacks, validates the Telegram webhook secret and your private Telegram user/chat IDs, creates affiliate-link post drafts in D1, and records review decisions.
 
 ## 1. Requirements
 
@@ -72,14 +72,14 @@ REVIEW_WORKER_URL=https://YOUR-WORKER.workers.dev
 TELEGRAM_WEBHOOK_SECRET=THE_SAME_SECRET_USED_FOR_THE_WORKER
 ```
 
-Register the callback webhook:
+Register the Telegram message and callback webhook:
 
 ```bash
 pip install -r requirements.txt
 python scripts/register_telegram_webhook.py
 ```
 
-This webhook is used for inline button callbacks. It replaces long polling (`getUpdates`) for this bot while active.
+This webhook subscribes to private `message` updates (so you can send an affiliate URL directly to the bot) and `callback_query` updates (Approve/Reject buttons). It replaces long polling (`getUpdates`) for this bot while active.
 
 ## 6. Configure GitHub Actions secrets
 
@@ -94,7 +94,28 @@ Keep the existing secrets:
 
 Then run the **Sample product review previews** workflow. It sends fictional products to your private chat with Approve / Reject buttons. Reject is recorded in D1. Approve on a fictional sample is blocked and can never publish it.
 
-## 7. Publishing safety gate
+## 7. Send an affiliate URL directly to the private bot
+
+After deploying the updated Worker and registering the webhook, open your bot's **private chat** and send one long SiteStripe URL from Amazon.in. The link must be HTTPS and include its Associates Tracking ID as a `tag=` query parameter. Shortened links are not accepted.
+
+For a richer draft, send the product name and details with the URL:
+
+```text
+Title: Exact product name
+Details: Two or three features you personally verified
+Affiliate URL: https://www.amazon.in/...
+```
+
+If the URL contains a readable product-name slug, the bot can use that title and create a neutral draft. If it does not, the bot asks you to provide the exact title. It then sends a private draft with **Approve draft** and **Reject draft** buttons. Approving saves the draft as approved-but-not-published; it does not post to the public channel.
+
+**Research limitation:** this implementation does not scrape Amazon pages or automatically verify specifications, prices, availability, ratings, or reviews. It creates a Google search link for the exact title so you can check independent information, and uses only the title parsed from the link plus details you provide. Do not treat the draft as fact-checked until you have checked it.
+
+To enable incoming message handling:
+1. Pull the latest repository changes.
+2. Deploy the Worker using `npx wrangler deploy`.
+3. Run `python scripts/register_telegram_webhook.py` from the repository root. This updates the Telegram webhook to accept both messages and button callbacks.
+
+## 8. Publishing safety gate
 
 Public channel publishing is disabled by default. Do not set `ENABLE_CHANNEL_PUBLISHING = "true"` until:
 1. Your Amazon Associates account confirms that `@promptalchemyai` is an acceptable declared promotional property under the current Associates Program rules.
@@ -103,10 +124,10 @@ Public channel publishing is disabled by default. Do not set `ENABLE_CHANNEL_PUB
 
 The Worker checks that the product is not sample data and that its affiliate URL belongs to Amazon.in. It records each review decision once and rejects duplicate or stale button presses.
 
-## Troubleshooting
+## 9. Troubleshooting
 
 - `/health` returns 404: confirm the Worker URL and deployment.
 - `Unauthorized webhook`: check that the local registration secret matches Worker secret `TELEGRAM_WEBHOOK_SECRET`.
-- Button says unauthorized: set both Telegram ID secrets to your own numeric private chat/user ID.
+- Button says unauthorized or the bot ignores your URL: set both Telegram ID secrets to your own numeric private chat/user ID, redeploy the Worker, and re-register the webhook so `allowed_updates` includes `message` and `callback_query`.
 - Pending API returns 401: make sure GitHub secret `PENDING_API_SECRET` matches the Worker secret exactly.
 - Telegram webhook registration fails: confirm the Worker is deployed and the bot token is current.
