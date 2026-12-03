@@ -210,7 +210,7 @@ function titleFromAmazonUrl(parsedUrl) {
 function parseAmazonInput(text) {
   const lines = String(text || "").split(/\r?\n/);
   const amazonUrls = [];
-  const fields = { title: "", details: "", imageUrl: "", affiliateUrl: "" };
+  const fields = { title: "", category: "", details: "", imageUrl: "", affiliateUrl: "" };
 
   for (const line of lines) {
     const imageMatch = line.match(/^\s*(?:image|image url|product image)\s*:\s*(https:\/\/\S+)/i);
@@ -222,6 +222,12 @@ function parseAmazonInput(text) {
     const titleMatch = line.match(/^\s*(?:title|product|product name)\s*:\s*(.+)$/i);
     if (titleMatch) {
       fields.title = titleMatch[1].trim().slice(0, 300);
+      continue;
+    }
+
+    const categoryMatch = line.match(/^\s*category\s*:\s*(.+)$/i);
+    if (categoryMatch) {
+      fields.category = categoryMatch[1].trim().slice(0, 100);
       continue;
     }
 
@@ -370,6 +376,14 @@ function buildProductPost(product) {
     lines.push("", "Additional details: " + product.user_details.slice(0, 250));
   }
 
+  const sources = (product.research_sources || []).slice(0, 2);
+  if (sources.length) {
+    lines.push("", "Research sources:");
+    for (const source of sources) {
+      lines.push(source.hostname + ": " + source.url);
+    }
+  }
+
   lines.push(
     "",
     "🔗 View product: " + product.affiliate_url,
@@ -423,7 +437,7 @@ async function handleIncomingMessage(message, env) {
       chat_id: message.chat.id,
       text:
         "Send one long Amazon.in SiteStripe affiliate URL to research a product and create a private post draft.\n\n" +
-        "Optional fields:\nTitle: exact product name\nDetails: features you have personally checked\nImage URL: HTTPS image URL you have permission to use\nAffiliate URL: full Amazon.in SiteStripe link\n\n" +
+        "Optional fields:\nTitle: exact product name\nCategory: one of the shopping categories\nDetails: features you have personally checked\nImage URL: HTTPS image URL you have permission to use\nAffiliate URL: full Amazon.in SiteStripe link\n\n" +
         "The bot searches independent web sources, displays research links, and sends you an Approve / Reject review. It does not scrape Amazon product pages or invent prices, availability, ratings, or reviews.",
       link_preview_options: { is_disabled: true },
     });
@@ -468,7 +482,15 @@ async function handleIncomingMessage(message, env) {
     return;
   }
 
-  const category = classifyProductCategory(productName, fields.details);
+  const allowedCategories = [
+    "Electronics & Gadgets",
+    "Fashion & Clothing",
+    "Shoes & Accessories",
+    "Home & Kitchen Products",
+  ];
+  const category = allowedCategories.includes(fields.category)
+    ? fields.category
+    : classifyProductCategory(productName, fields.details);
   const product = {
     name: productName,
     category,
