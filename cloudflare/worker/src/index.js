@@ -406,6 +406,7 @@ function buildPublishCaption(product) {
     "🛍️ " + String(product.name || "Product").slice(0, 150),
     "📂 " + String(product.category || "Product").slice(0, 70),
     "",
+    ...(product.user_details ? ["Details: " + shortExcerpt(product.user_details, 18), ""] : []),
     "🔗 View product: " + String(product.affiliate_url || ""),
     "",
     disclosure,
