@@ -429,7 +429,7 @@ function buildPublishCaption(product) {
   return caption;
 }
 
-function buildResearchPreview(product) {
+function buildResearchPreview(product, publishingEnabled) {
   const lines = [
     "📝 PRODUCT RESEARCH — PRIVATE REVIEW",
     "",
@@ -456,7 +456,9 @@ function buildResearchPreview(product) {
     product.post_draft,
     "",
     "Check each feature against the source before publishing. Prices, availability, ratings and reviews are intentionally omitted.",
-    "✅ Approve = publish to the configured channel only when ENABLE_CHANNEL_PUBLISHING is true.",
+    publishingEnabled
+      ? "✅ Approve will publish this post to the configured Telegram channel."
+      : "✅ Approve will save the draft only. Channel publishing is currently disabled.",
     "❌ Reject = discard this draft.",
   );
 
@@ -555,10 +557,14 @@ async function handleIncomingMessage(message, env) {
     return;
   }
 
-  const preview = buildResearchPreview(product);
+  const publishingEnabled = String(env.ENABLE_CHANNEL_PUBLISHING).toLowerCase() === "true";
+  const preview = buildResearchPreview(product, publishingEnabled);
   const keyboard = {
     inline_keyboard: [[
-      { text: "✅ Approve & publish", callback_data: "approve:" + id },
+      {
+        text: publishingEnabled ? "✅ Approve & publish" : "✅ Approve draft",
+        callback_data: "approve:" + id,
+      },
       { text: "❌ Reject", callback_data: "reject:" + id },
     ]],
   };
