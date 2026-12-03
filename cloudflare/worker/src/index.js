@@ -289,7 +289,7 @@ async function researchProduct(env, productName, asin) {
   }
 
   const searchTerm = productName
-    ? productName + " product features specifications India"
+    ? productName + (asin ? " " + asin : "") + " product features specifications India"
     : "Amazon India product " + asin + " name model features specifications";
 
   const endpoint = new URL("https://api.search.brave.com/res/v1/web/search");
@@ -359,10 +359,16 @@ async function researchProduct(env, productName, asin) {
   return { sources };
 }
 
+function shortExcerpt(text, maximumWords = 20) {
+  const words = String(text || "").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (words.length <= maximumWords) return words.join(" ");
+  return words.slice(0, maximumWords).join(" ") + "…";
+}
+
 function buildProductPost(product) {
   const highlights = (product.research_sources || [])
     .slice(0, 2)
-    .map((source) => "• " + source.description.slice(0, 180));
+    .map((source) => "• " + shortExcerpt(source.description, 20));
 
   const lines = [
     "🛍️ " + product.name,
@@ -394,6 +400,34 @@ function buildProductPost(product) {
   return lines.join("\n");
 }
 
+function buildPublishCaption(product) {
+  const disclosure = "As an Amazon Associate I earn from qualifying purchases.";
+  const essentials = [
+    "🛍️ " + String(product.name || "Product").slice(0, 150),
+    "📂 " + String(product.category || "Product").slice(0, 70),
+    "",
+    "🔗 View product: " + String(product.affiliate_url || ""),
+    "",
+    disclosure,
+  ];
+  let caption = essentials.join("\n");
+  const additions = (product.research_sources || []).slice(0, 2).map((source) =>
+    "Research (" + source.hostname + "): " + source.url
+  );
+  for (const addition of additions) {
+    const candidate = caption.replace("\n\n" + disclosure, "\n" + addition + "\n\n" + disclosure);
+    if (candidate.length <= 1024) caption = candidate;
+  }
+  const highlights = (product.research_sources || []).slice(0, 2).map((source) =>
+    "• " + shortExcerpt(source.description, 12)
+  );
+  for (const highlight of highlights) {
+    const candidate = caption.replace("\n🔗 View product:", "\n" + highlight + "\n🔗 View product:");
+    if (candidate.length <= 1024) caption = candidate;
+  }
+  return caption;
+}
+
 function buildResearchPreview(product) {
   const lines = [
     "📝 PRODUCT RESEARCH — PRIVATE REVIEW",
@@ -410,7 +444,7 @@ function buildResearchPreview(product) {
     lines.push(
       "",
       (index + 1) + ". " + source.title,
-      source.description,
+      shortExcerpt(source.description, 22),
       "Source: " + source.url,
     );
   }
@@ -693,7 +727,7 @@ async function handleCallback(update, env) {
       return;
     }
 
-    const caption = String(product.post_draft || product.name).slice(0, 1000);
+    const caption = buildPublishCaption(product);
     let posted;
     try {
       if (product.image_url) {
