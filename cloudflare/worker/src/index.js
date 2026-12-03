@@ -160,92 +160,331 @@ function extractAmazonAffiliateUrl(text) {
   return { url: raw, parsed };
 }
 
-function makeManualPostDraft(name, details, affiliateUrl) {
+function classifyProductCategory(name, details) {
+  const value = (String(name || "") + " " + String(details || "")).toLowerCase();
+  const categories = [
+    ["Electronics & Gadgets", /\b(phone|smartphone|iphone|ipad|tablet|laptop|macbook|computer|headphone|earbud|speaker|smart ?watch|watch|camera|television|smart tv|monitor|router|power ?bank|charger|gaming|console|gadget|electronics|bluetooth|ssd|keyboard|mouse)\b/i],
+    ["Fashion & Clothing", /\b(shirt|t-?shirt|jeans|dress|kurta|saree|sari|lehenga|clothing|apparel|jacket|coat|hoodie|sweater|trouser|skirt|fashion|clothing|fabric|top wear|ethnic wear)\b/i],
+    ["Shoes & Accessories", /\b(shoe|sneaker|boot|sandal|slipper|flip[ -]?flop|heel|handbag|bag|backpack|wallet|sunglass|belt|jewell?ery|necklace|earring|bracelet|luggage|suitcase|accessor(y|ies))\b/i],
+    ["Home & Kitchen Products", /\b(kitchen|cookware|cooker|mixer|grinder|blender|kettle|toaster|air fryer|furniture|sofa|mattress|bedsheet|curtain|pillow|vacuum|refrigerator|fridge|washing machine|air conditioner|microwave|home decor|lamp|appliance|storage)\b/i],
+  ];
+  for (const [category, pattern] of categories) {
+    if (pattern.test(value)) return category;
+  }
+  return "Other / needs manual category check";
+}
+
+function isAuthorizedPrivateMessage(message, env) {
+  const senderId = String(message?.from?.id ?? "");
+  const chatId = String(message?.chat?.id ?? "");
+  return message?.chat?.type === "private" &&
+    !!env.TELEGRAM_ADMIN_USER_ID &&
+    !!env.TELEGRAM_ADMIN_CHAT_ID &&
+    senderId === String(env.TELEGRAM_ADMIN_USER_ID) &&
+    chatId === String(env.TELEGRAM_ADMIN_CHAT_ID);
+}
+
+function titleFromAmazonUrl(parsedUrl) {
+  const segments = parsedUrl.pathname.split("/").filter(Boolean);
+  const dpIndex = segments.findIndex((part) => part.toLowerCase() === "dp");
+  let slug = dpIndex > 0 ? segments[dpIndex - 1] : "";
+
+  if (!slug && segments[0]?.toLowerCase() !== "gp" && segments[0]?.toLowerCase() !== "dp") {
+    slug = segments[0] || "";
+  }
+
+  try {
+    slug = decodeURIComponent(slug);
+  } catch {
+    // Keep the original path segment if percent-encoding is malformed.
+  }
+
+  return slug
+    .replace(/[-_]+/g, " ")
+    .replace(/[^\p{L}\p{N}\s()+]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 250);
+}
+
+function parseAmazonInput(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  const amazonUrls = [];
+  const fields = { title: "", details: "", imageUrl: "", affiliateUrl: "" };
+
+  for (const line of lines) {
+    const imageMatch = line.match(/^\s*(?:image|image url|product image)\s*:\s*(https:\/\/\S+)/i);
+    if (imageMatch) {
+      fields.imageUrl = imageMatch[1].replace(/[),.;!?]+$/g, "");
+      continue;
+    }
+
+    const titleMatch = line.match(/^\s*(?:title|product|product name)\s*:\s*(.+)$/i);
+    if (titleMatch) {
+      fields.title = titleMatch[1].trim().slice(0, 300);
+      continue;
+    }
+
+    const detailsMatch = line.match(/^\s*(?:details|features|notes?)\s*:\s*(.*)$/i);
+    if (detailsMatch) {
+      fields.details += (fields.details ? "\n" : "") + detailsMatch[1].trim();
+      continue;
+    }
+
+    const affiliateMatch = line.match(/https:\/\/(?:www\.)?amazon\.in\/\S+/i);
+    if (affiliateMatch) {
+      amazonUrls.push(affiliateMatch[0].replace(/[),.;!?]+$/g, ""));
+    } else if (line.trim() && !/^affiliate url\s*:/i.test(line)) {
+      fields.details += (fields.details ? "\n" : "") + line.trim();
+    }
+  }
+
+  if (amazonUrls.length !== 1) {
+    return { error: "Please send exactly one long Amazon.in SiteStripe affiliate URL per message." };
+  }
+
+  const affiliateUrl = amazonUrls[0];
+  if (affiliateUrl.length > 2000) {
+    return { error: "That affiliate URL is too long. Please copy the full SiteStripe URL again." };
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(affiliateUrl);
+  } catch {
+    return { error: "I could not read that link. Please send a valid HTTPS Amazon.in SiteStripe URL." };
+  }
+
+  if (parsed.protocol !== "https:" || !["amazon.in", "www.amazon.in"].includes(parsed.hostname)) {
+    return { error: "Please send a long HTTPS link from amazon.in or www.amazon.in." };
+  }
+  if (!parsed.searchParams.get("tag")) {
+    return { error: "This link does not contain a SiteStripe Tracking ID (tag=). Copy the full affiliate link again." };
+  }
+
+  if (fields.imageUrl) {
+    try {
+      const image = new URL(fields.imageUrl);
+      if (image.protocol !== "https:") throw new Error("invalid");
+    } catch {
+      return { error: "Image URL must be a valid HTTPS image link." };
+    }
+  }
+
+  fields.affiliateUrl = affiliateUrl;
+  fields.parsedUrl = parsed;
+  if (fields.details.length > 900) fields.details = fields.details.slice(0, 900);
+  return { fields };
+}
+
+async function researchProduct(env, productName, asin) {
+  if (!env.BRAVE_SEARCH_API_KEY) {
+    return { error: "Product research is not configured yet. Add the BRAVE_SEARCH_API_KEY Worker secret, then try again." };
+  }
+
+  const searchTerm = productName
+    ? productName + " product features specifications India"
+    : "Amazon India product " + asin + " name model features specifications";
+
+  const endpoint = new URL("https://api.search.brave.com/res/v1/web/search");
+  endpoint.searchParams.set("q", searchTerm.slice(0, 550));
+  endpoint.searchParams.set("country", "IN");
+  endpoint.searchParams.set("search_lang", "en");
+  endpoint.searchParams.set("count", "8");
+
+  let response;
+  try {
+    response = await fetch(endpoint.toString(), {
+      headers: {
+        "Accept": "application/json",
+        "X-Subscription-Token": env.BRAVE_SEARCH_API_KEY,
+      },
+    });
+  } catch {
+    return { error: "The product research service could not be reached. Please try again later." };
+  }
+
+  if (!response.ok) {
+    return { error: "The product research service rejected the request. Check that the Brave Search API key is active and has Web Search access." };
+  }
+
+  let payload;
+  try {
+    payload = await response.json();
+  } catch {
+    return { error: "The product research service returned unreadable data." };
+  }
+
+  const results = payload?.web?.results || [];
+  const sources = [];
+  const seen = new Set();
+
+  for (const result of results) {
+    const sourceUrl = String(result.url || "");
+    let source;
+    try {
+      source = new URL(sourceUrl);
+    } catch {
+      continue;
+    }
+
+    // Do not use Amazon product pages as a scraping source.
+    if (source.protocol !== "https:" || /(^|\.)amazon\./i.test(source.hostname)) continue;
+    if (seen.has(source.hostname)) continue;
+
+    const title = String(result.title || "").trim();
+    const description = String(result.description || "").replace(/\s+/g, " ").trim();
+    if (!title || !description) continue;
+
+    seen.add(source.hostname);
+    sources.push({
+      title: title.slice(0, 180),
+      url: sourceUrl.slice(0, 1000),
+      description: description.slice(0, 380),
+      hostname: source.hostname,
+    });
+    if (sources.length >= 3) break;
+  }
+
+  if (!sources.length) {
+    return { error: "No useful independent product-research results were found. Send the exact product name and verified details with the affiliate URL." };
+  }
+
+  return { sources };
+}
+
+function buildProductPost(product) {
+  const highlights = (product.research_sources || [])
+    .slice(0, 2)
+    .map((source) => "• " + source.description.slice(0, 180));
+
   const lines = [
-    "🛍️ " + name,
+    "🛍️ " + product.name,
+    "📂 " + product.category,
     "",
-    details || "Explore the product details on Amazon.in and decide whether it suits your needs.",
+    "Product highlights to check:",
+    ...(highlights.length ? highlights : ["• Check the product listing for current features and compatibility."]),
+  ];
+
+  if (product.user_details) {
+    lines.push("", "Additional details: " + product.user_details.slice(0, 250));
+  }
+
+  lines.push(
     "",
-    "🔗 View product: " + affiliateUrl + " (paid link)",
+    "🔗 View product: " + product.affiliate_url,
     "",
     "As an Amazon Associate I earn from qualifying purchases.",
+  );
+
+  return lines.join("\n");
+}
+
+function buildResearchPreview(product) {
+  const lines = [
+    "📝 PRODUCT RESEARCH — PRIVATE REVIEW",
+    "",
+    "Product: " + product.name,
+    "Category: " + product.category,
+    "Product URL: " + product.affiliate_url,
+    "Image URL: " + (product.image_url || "Not supplied"),
+    "",
+    "RESEARCH FINDINGS (independent web search; verify before publishing):",
   ];
+
+  for (const [index, source] of (product.research_sources || []).entries()) {
+    lines.push(
+      "",
+      (index + 1) + ". " + source.title,
+      source.description,
+      "Source: " + source.url,
+    );
+  }
+
+  lines.push(
+    "",
+    "POST DRAFT:",
+    product.post_draft,
+    "",
+    "Check each feature against the source before publishing. Prices, availability, ratings and reviews are intentionally omitted.",
+    "✅ Approve = publish to the configured channel only when ENABLE_CHANNEL_PUBLISHING is true.",
+    "❌ Reject = discard this draft.",
+  );
+
   return lines.join("\n");
 }
 
 async function handleIncomingMessage(message, env) {
-  if (!isAuthorizedPrivateMessage(message, env)) {
-    return;
-  }
+  if (!isAuthorizedPrivateMessage(message, env)) return;
 
   const text = String(message.text || message.caption || "").trim();
   if (!text || text === "/start" || text === "/help") {
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
       text:
-        "Send one long Amazon.in SiteStripe affiliate URL to create a private post draft.\n\n" +
-        "You can also include details you have personally verified:\n" +
-        "Title: exact product name\n" +
-        "Details: important features or your original note\n" +
-        "Affiliate URL: https://www.amazon.in/...\n\n" +
-        "I will use only the link title and details you provide. I do not scrape Amazon product pages or invent specifications, prices, ratings, or reviews. The draft will have Approve / Reject buttons and will not be published publicly.",
+        "Send one long Amazon.in SiteStripe affiliate URL to research a product and create a private post draft.\n\n" +
+        "Optional fields:\nTitle: exact product name\nDetails: features you have personally checked\nImage URL: HTTPS image URL you have permission to use\nAffiliate URL: full Amazon.in SiteStripe link\n\n" +
+        "The bot searches independent web sources, displays research links, and sends you an Approve / Reject review. It does not scrape Amazon product pages or invent prices, availability, ratings, or reviews.",
       link_preview_options: { is_disabled: true },
     });
     return;
   }
 
-  const parsedLink = extractAmazonAffiliateUrl(text);
-  if (parsedLink.error) {
+  const parsedInput = parseAmazonInput(text);
+  if (parsedInput.error) {
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
-      text: parsedLink.error,
+      text: parsedInput.error,
       link_preview_options: { is_disabled: true },
     });
     return;
   }
 
-  const urlMatch = text.match(/https:\/\/[^\s<>]+/i);
-  const nonUrlText = urlMatch ? text.replace(urlMatch[0], "").trim() : "";
-  const titleMatch = nonUrlText.match(/(?:^|\n)\s*(?:title|product(?:\s+name)?)\s*:\s*([^\n]+)/i);
-  const detailsMatch = nonUrlText.match(/(?:^|\n)\s*(?:details|features|notes?)\s*:\s*([\s\S]*)/i);
+  const fields = parsedInput.fields;
+  const asinMatch = fields.parsedUrl.pathname.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})(?:[/?]|$)/i);
+  const asin = asinMatch ? asinMatch[1].toUpperCase() : "";
+  let productName = fields.title || titleFromAmazonUrl(fields.parsedUrl);
 
-  const name = (titleMatch?.[1] || titleFromAmazonUrl(parsedLink.parsed)).trim().slice(0, 300);
-  if (!name) {
+  const research = await researchProduct(env, productName, asin);
+  if (research.error) {
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
-      text:
-        "I received the Amazon.in affiliate URL, but its path does not contain a readable product title.\n\n" +
-        "Please resend it in this format:\n" +
-        "Title: exact product name\n" +
-        "Details: 2–4 product features you verified\n" +
-        "Affiliate URL: your full SiteStripe link",
+      text: research.error,
       link_preview_options: { is_disabled: true },
     });
     return;
   }
 
-  let details = detailsMatch?.[1]?.trim() || "";
-  if (!details && nonUrlText && !titleMatch) {
-    details = nonUrlText;
+  // When the URL is only a /dp/ASIN path, use the best matching search title.
+  if (!productName && research.sources.length) {
+    productName = research.sources[0].title.slice(0, 300);
   }
-  details = details.slice(0, 700);
+  if (!productName) {
+    await telegram(env, "sendMessage", {
+      chat_id: message.chat.id,
+      text: "I found research links but could not identify the product name. Please resend the affiliate URL with a Title: line.",
+      link_preview_options: { is_disabled: true },
+    });
+    return;
+  }
 
-  const researchUrl = "https://www.google.com/search?q=" +
-    encodeURIComponent(name + " product features specifications");
-  const affiliateUrl = parsedLink.url;
-  const postDraft = makeManualPostDraft(name, details, affiliateUrl);
-  const id = crypto.randomUUID().replace(/-/g, "");
+  const category = classifyProductCategory(productName, fields.details);
   const product = {
-    name,
-    description: details,
-    affiliate_url: affiliateUrl,
-    post_draft: postDraft,
-    research_url: researchUrl,
+    name: productName,
+    category,
+    description: fields.details,
+    user_details: fields.details,
+    affiliate_url: fields.affiliateUrl,
+    image_url: fields.imageUrl || "",
+    research_sources: research.sources,
+    post_draft: "",
     source: "telegram_manual_affiliate_url",
     kind: "manual_url_draft",
     is_test: false,
   };
+  product.post_draft = buildProductPost(product);
 
+  const id = crypto.randomUUID().replace(/-/g, "");
   try {
     await env.DB.prepare(
       "INSERT INTO pending_products (id, product_json, status) VALUES (?, ?, 'pending')"
@@ -253,43 +492,38 @@ async function handleIncomingMessage(message, env) {
   } catch {
     await telegram(env, "sendMessage", {
       chat_id: message.chat.id,
-      text: "I could not save this draft to the private review queue. Please try again later.",
+      text: "I could not save this researched draft. Please try again later.",
       link_preview_options: { is_disabled: true },
     });
     return;
   }
 
-  const preview = [
-    "📝 POST DRAFT — PRIVATE REVIEW ONLY",
-    "",
-    postDraft,
-    "",
-    "🔎 RESEARCH CHECK",
-    "Search this exact product name: " + researchUrl,
-    "",
-    "Important: I used the readable title in your URL and any details you supplied. I have not independently verified product specifications, price, availability, ratings, or reviews. Check the search results and correct the draft before using it.",
-    "",
-    "✅ Approve saves this draft as approved-but-not-published.",
-    "❌ Reject discards this draft.",
-  ].join("\n");
-
+  const preview = buildResearchPreview(product);
   const keyboard = {
     inline_keyboard: [[
-      { text: "✅ Approve draft", callback_data: "approve:" + id },
-      { text: "❌ Reject draft", callback_data: "reject:" + id },
+      { text: "✅ Approve & publish", callback_data: "approve:" + id },
+      { text: "❌ Reject", callback_data: "reject:" + id },
     ]],
   };
 
-  try {
-    await telegram(env, "sendMessage", {
-      chat_id: message.chat.id,
-      text: preview.slice(0, 3900),
-      reply_markup: keyboard,
-      link_preview_options: { is_disabled: true },
-    });
-  } catch {
-    // The D1 row remains pending; do not expose Telegram request details.
+  if (product.image_url) {
+    try {
+      await telegram(env, "sendPhoto", {
+        chat_id: message.chat.id,
+        photo: product.image_url,
+        caption: ("🖼️ " + product.name + " — " + product.category).slice(0, 900),
+      });
+    } catch {
+      // If Telegram cannot fetch the supplied image, continue with a text review.
+    }
   }
+
+  await telegram(env, "sendMessage", {
+    chat_id: message.chat.id,
+    text: preview.slice(0, 3900),
+    reply_markup: keyboard,
+    link_preview_options: { is_disabled: true },
+  });
 }
 
 async function handleCallback(update, env) {
@@ -392,22 +626,98 @@ async function handleCallback(update, env) {
   }
 
   if (product.kind === "manual_url_draft") {
-    const result = await env.DB.prepare(
-      "UPDATE pending_products SET status = 'approved_waiting_publish', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pending'"
-    ).bind(senderId, id).run();
+    if (String(env.ENABLE_CHANNEL_PUBLISHING).toLowerCase() !== "true") {
+      const result = await env.DB.prepare(
+        "UPDATE pending_products SET status = 'approved_waiting_publish', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pending'"
+      ).bind(senderId, id).run();
 
-    if ((result.meta?.changes ?? 0) !== 1) {
+      if ((result.meta?.changes ?? 0) !== 1) {
+        await answerCallback(env, callback.id, "This draft was already handled.", true);
+        return;
+      }
+
+      await answerCallback(env, callback.id, "Draft approved, but public publishing is disabled.");
+      await updateReviewMessage(
+        env,
+        callback,
+        "✅ DRAFT APPROVED — NOT PUBLISHED\n\n" + product.name +
+          "\n\nThe draft is saved. Enable public publishing only after confirming that your exact promotional channel is permitted by Amazon.",
+      );
+      return;
+    }
+
+    const affiliateUrl = String(product.affiliate_url || "");
+    let parsedAffiliateUrl;
+    try {
+      parsedAffiliateUrl = new URL(affiliateUrl);
+    } catch {
+      await answerCallback(env, callback.id, "Invalid affiliate URL; nothing was published.", true);
+      return;
+    }
+    if (
+      parsedAffiliateUrl.protocol !== "https:" ||
+      !["amazon.in", "www.amazon.in"].includes(parsedAffiliateUrl.hostname) ||
+      !parsedAffiliateUrl.searchParams.get("tag")
+    ) {
+      await answerCallback(env, callback.id, "The affiliate URL is not a valid tagged Amazon.in link.", true);
+      return;
+    }
+
+    const claim = await env.DB.prepare(
+      "UPDATE pending_products SET status = 'processing', decided_at = CURRENT_TIMESTAMP, decided_by = ? WHERE id = ? AND status = 'pending'"
+    ).bind(senderId, id).run();
+    if ((claim.meta?.changes ?? 0) !== 1) {
       await answerCallback(env, callback.id, "This draft was already handled.", true);
       return;
     }
 
-    await answerCallback(env, callback.id, "Draft approved and saved. Nothing was published.");
-    await updateReviewMessage(
-      env,
-      callback,
-      "✅ DRAFT APPROVED — NOT PUBLISHED\n\n" + product.name +
-        "\n\nYour draft was saved for later use. Public publishing remains disabled. Verify the product details and promotional-property eligibility before sharing it.",
-    );
+    const caption = String(product.post_draft || product.name).slice(0, 1000);
+    let posted;
+    try {
+      if (product.image_url) {
+        try {
+          posted = await telegram(env, "sendPhoto", {
+            chat_id: env.TELEGRAM_CHANNEL_ID,
+            photo: product.image_url,
+            caption,
+          });
+        } catch {
+          // A manually supplied image URL may not be fetchable by Telegram.
+          posted = await telegram(env, "sendMessage", {
+            chat_id: env.TELEGRAM_CHANNEL_ID,
+            text: caption + "\n\n(Image could not be attached.)",
+            link_preview_options: { is_disabled: true },
+          });
+        }
+      } else {
+        posted = await telegram(env, "sendMessage", {
+          chat_id: env.TELEGRAM_CHANNEL_ID,
+          text: caption,
+          link_preview_options: { is_disabled: false },
+        });
+      }
+
+      await env.DB.prepare(
+        "UPDATE pending_products SET status = 'published', published_message_id = ? WHERE id = ? AND status = 'processing'"
+      ).bind(posted.message_id, id).run();
+
+      await answerCallback(env, callback.id, "Approved and published to the channel.");
+      await updateReviewMessage(
+        env,
+        callback,
+        "✅ PUBLISHED TO " + env.TELEGRAM_CHANNEL_ID + "\n\n" + product.name,
+      );
+    } catch {
+      await env.DB.prepare(
+        "UPDATE pending_products SET status = 'publish_failed' WHERE id = ? AND status = 'processing'"
+      ).bind(id).run();
+      await answerCallback(env, callback.id, "Publishing failed. Check Worker logs.", true);
+      await updateReviewMessage(
+        env,
+        callback,
+        "⚠️ APPROVED BUT NOT PUBLISHED\n\n" + product.name + "\n\nThe channel post failed. Check Worker logs before retrying.",
+      );
+    }
     return;
   }
 
