@@ -1,0 +1,53 @@
+name: Manual affiliate URL research and draft
+
+on:
+  workflow_dispatch:
+    inputs:
+      affiliate_url:
+        description: Long Amazon.in SiteStripe affiliate URL
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: manual-affiliate-draft
+  cancel-in-progress: false
+
+jobs:
+  research-and-send-draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+      TELEGRAM_ADMIN_CHAT_ID: ${{ secrets.TELEGRAM_ADMIN_CHAT_ID }}
+      REVIEW_WORKER_URL: ${{ secrets.REVIEW_WORKER_URL }}
+      PENDING_API_SECRET: ${{ secrets.PENDING_API_SECRET }}
+      AMAZON_PARTNER_TAG: ${{ secrets.AMAZON_PARTNER_TAG }}
+      AMAZON_CREATOR_CLIENT_ID: ${{ secrets.AMAZON_CREATOR_CLIENT_ID }}
+      AMAZON_CREATOR_CLIENT_SECRET: ${{ secrets.AMAZON_CREATOR_CLIENT_SECRET }}
+      AMAZON_CREDENTIAL_VERSION: ${{ secrets.AMAZON_CREDENTIAL_VERSION }}
+      AMAZON_MARKETPLACE: www.amazon.in
+      AFFILIATE_URL: ${{ inputs.affiliate_url }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Validate configuration
+        shell: bash
+        run: |
+          for key in TELEGRAM_BOT_TOKEN TELEGRAM_ADMIN_CHAT_ID REVIEW_WORKER_URL PENDING_API_SECRET AMAZON_PARTNER_TAG AMAZON_CREATOR_CLIENT_ID AMAZON_CREATOR_CLIENT_SECRET AMAZON_CREDENTIAL_VERSION; do
+            if [ -z "${!key}" ]; then echo "Missing required GitHub Actions secret: $key"; exit 1; fi
+          done
+
+      - name: Research product and send private approval draft
+        run: python src/process_manual_affiliate_url.py
