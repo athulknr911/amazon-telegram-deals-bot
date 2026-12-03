@@ -1,4 +1,4 @@
-"""Register the Telegram callback webhook with the deployed Cloudflare Worker."""
+"""Register Telegram message and approval-button events with the Cloudflare Worker."""
 from __future__ import annotations
 
 import os
@@ -41,7 +41,7 @@ def main() -> int:
     payload = {
         "url": worker_url + "/telegram/webhook",
         "secret_token": webhook_secret,
-        "allowed_updates": ["callback_query"],
+        "allowed_updates": ["message", "callback_query"],
     }
     try:
         response = requests.post(
@@ -55,7 +55,7 @@ def main() -> int:
         return 1
 
     if response.ok and result.get("ok") is True:
-        print("Telegram callback webhook registered successfully.")
+        print("Telegram message and approval-button webhook registered successfully.")
         print("Webhook URL:", worker_url + "/telegram/webhook")
         return 0
 
